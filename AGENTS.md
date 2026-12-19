@@ -1,5 +1,9 @@
-# Emprico agent context
+# Project links
 
-Prefer a new case over a new abstraction. Record source facts, the judgment made from them, the resulting recommendation and later evidence as separate data. Preserve event time, observation time, provenance, visibility, license and redaction status. Keep automation conservative and retain ambiguity for review.
-
-Use a branch, linked Issue, Project item and pull request for changes. Keep runtime operations outside this repository.
+- [Projects](https://github.com/orgs/re8ch/projects)
+- [Issues](https://github.com/re8ch/Emprico/issues)
+- [Discussions](https://github.com/re8ch/Emprico/discussions)
+- [Reviewed examples](https://github.com/re8ch/Emprico/pulls?q=is%3Apr+is%3Amerged)
+- [Project context](https://github.com/re8ch/Emprico/discussions/17)
+- [Migration](https://github.com/re8ch/Emprico/issues/16)
+- [Repository history](https://github.com/re8ch/Emprico/commits/main/)
