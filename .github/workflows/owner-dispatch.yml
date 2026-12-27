@@ -1,22 +1,166 @@
 name: R640 owner dispatch
 on:
   issues:
-    types: [labeled]
+    types: [opened, reopened, labeled]
   issue_comment:
     types: [created]
   workflow_dispatch:
   schedule:
-    - cron: '28 * * * *'
+    - cron: '8,38 * * * *'
 permissions: {}
 env:
   OWNER_PRODUCT: '1'
   PYTHONPATH: ${{ github.workspace }}/.owner-control
 jobs:
+  coordinator:
+    if: >-
+      github.repository == 're8ch/Emprico' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issues' && github.event.action != 'labeled' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) ||
+       (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+        github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
+        (startsWith(github.event.comment.body, '8i-solution-v1') ||
+         startsWith(github.event.comment.body, '8i-review-v1'))))
+    env:
+      OWNER_PEER: '1'
+    concurrency:
+      group: 8i-product-coordinator
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: read
+    outputs:
+      digest: ${{ steps.stage.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 8iops/agent-gitops
+          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          persist-credentials: false
+          path: .owner-control
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -P -m product.github_apps.multi_delivery coordinate
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.stage.outputs.digest != ''
+        with:
+          name: peer-repair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            repair.patch
+            result.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Preserve workflow failure evidence
+        if: failure()
+        run: 'python -c ''import datetime as dt,json,os; print(json.dumps({"apiVersion":"delivery.re8ch.com/workflow-failure/v1alpha1","outcome":"failed","finishedAt":dt.datetime.now(dt.timezone.utc).isoformat(),"runId":os.environ.get("GITHUB_RUN_ID"),"job":os.environ.get("GITHUB_JOB"),"health":{"status":"unknown","reason":"workflow step failed; inspect this run before trusting older accepted state"}}))'' > "$RUNNER_TEMP/workflow-failure.json"
+
+          '
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure()
+        with:
+          name: workflow-failure-${{ github.job }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workflow-failure.json
+          retention-days: 30
+          if-no-files-found: error
+  test:
+    needs: coordinator
+    if: needs.coordinator.outputs.digest != ''
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: peer-repair-${{ github.run_id }}-${{ github.run_attempt }}
+      - env:
+          DIGEST: ${{ needs.coordinator.outputs.digest }}
+        run: |
+          echo "$DIGEST  repair.patch" | sha256sum -c -
+          # Demonstrate that the new test detects the missing behavior.
+          git apply --include='tests/*' --include='internal/cloud/*_test.go' repair.patch
+          if python3 -m unittest discover -s tests -v; then
+            echo 'Regression test also passed on unchanged implementation'
+            exit 1
+          fi
+          git apply -R --include='tests/*' --include='internal/cloud/*_test.go' repair.patch
+          git apply --whitespace=error-all repair.patch
+          python3 -m unittest discover -s tests -v
+      - name: Preserve workflow failure evidence
+        if: failure()
+        run: 'python -c ''import datetime as dt,json,os; print(json.dumps({"apiVersion":"delivery.re8ch.com/workflow-failure/v1alpha1","outcome":"failed","finishedAt":dt.datetime.now(dt.timezone.utc).isoformat(),"runId":os.environ.get("GITHUB_RUN_ID"),"job":os.environ.get("GITHUB_JOB"),"health":{"status":"unknown","reason":"workflow step failed; inspect this run before trusting older accepted state"}}))'' > "$RUNNER_TEMP/workflow-failure.json"
+
+          '
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure()
+        with:
+          name: workflow-failure-${{ github.job }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workflow-failure.json
+          retention-days: 30
+          if-no-files-found: error
+  publish:
+    needs: [coordinator, test]
+    concurrency:
+      group: 8i-peer-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: peer-repair-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 8iops/agent-gitops
+          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          persist-credentials: false
+          path: .owner-control
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - env:
+          OWNER_PEER: '1'
+          DELIVERY_TOKEN: ${{ github.token }}
+          TESTED_DIGEST: ${{ needs.coordinator.outputs.digest }}
+        run: python3 -P -m product.github_apps.multi_delivery publish
+      - name: Preserve workflow failure evidence
+        if: failure()
+        run: 'python -c ''import datetime as dt,json,os; print(json.dumps({"apiVersion":"delivery.re8ch.com/workflow-failure/v1alpha1","outcome":"failed","finishedAt":dt.datetime.now(dt.timezone.utc).isoformat(),"runId":os.environ.get("GITHUB_RUN_ID"),"job":os.environ.get("GITHUB_JOB"),"health":{"status":"unknown","reason":"workflow step failed; inspect this run before trusting older accepted state"}}))'' > "$RUNNER_TEMP/workflow-failure.json"
+
+          '
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure()
+        with:
+          name: workflow-failure-${{ github.job }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workflow-failure.json
+          retention-days: 30
+          if-no-files-found: error
   claim_zenith:
     if: >-
       github.repository == 're8ch/Emprico' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'issues' && github.actor == 'Woomou' && github.event.label.name == '8i:ready') ||
+       (github.event_name == 'issues' && github.actor == 'Woomou' && github.event.action == 'labeled' && github.event.label.name == '8i:ready') ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
         github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
         startsWith(github.event.comment.body, '8i-result-v1')))
@@ -38,7 +182,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 64834733a2debeb7f0577acf044dbfea97429858
+          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -129,7 +273,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 64834733a2debeb7f0577acf044dbfea97429858
+          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -155,7 +299,7 @@ jobs:
     if: >-
       github.repository == 're8ch/Emprico' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'issues' && github.actor == 'Woomou' && github.event.label.name == '8i:ready') ||
+       (github.event_name == 'issues' && github.actor == 'Woomou' && github.event.action == 'labeled' && github.event.label.name == '8i:ready') ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
         github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
         startsWith(github.event.comment.body, '8i-result-v1')))
@@ -177,7 +321,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 64834733a2debeb7f0577acf044dbfea97429858
+          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -268,7 +412,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 64834733a2debeb7f0577acf044dbfea97429858
+          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
