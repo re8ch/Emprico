@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -133,7 +133,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -182,7 +182,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -273,7 +273,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -321,7 +321,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -412,7 +412,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b768b3f9de26d8aed837390a82be7808c4b1eaeb
+          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
