@@ -324,6 +324,24 @@ def report_claim(get, repo, claim, now):
     return row
 
 
+def approval_runs(get, pr):
+    """An Actions gate on the delivered head is separate from delivery health."""
+    ids = set()
+    for page in range(1, 11):
+        result = get("/actions/runs", event="pull_request", head_sha=pr["head"],
+                     status="action_required", per_page=100, page=page)
+        runs = result["workflow_runs"]
+        require(isinstance(runs, list))
+        for run in runs:
+            if (run["head_sha"] == pr["head"] and run["event"] == "pull_request"
+                    and run["conclusion"] == "action_required"
+                    and any(link["number"] == pr["number"] for link in run["pull_requests"])):
+                ids.add(number(run["id"]))
+        if page * 100 >= result["total_count"]:
+            return sorted(ids)
+    raise ValueError("incomplete approval pagination")
+
+
 def snapshot(get, repo, start, now):
     cutoff = start + WINDOW
     # Export a terminal snapshot for the first day after the window, then retire.
@@ -331,7 +349,8 @@ def snapshot(get, repo, start, now):
         return None
     report = dict(schema="8i-owner-benchmark/v1", repository=repo, start=stamp(start),
                   until=stamp(cutoff), observed=stamp(now), terminal=now >= cutoff,
-                  tasks=[], alerts=[])
+                  tasks=[], alerts=[], waiting=[])
+    checked_prs = set()
     claimed = set()
     for ref in pages(get, "/git/matching-refs/heads/8i-claims/"):
         match = re.fullmatch("refs/heads/8i-claims/issue-([1-9][0-9]*)", ref["ref"])
@@ -348,6 +367,16 @@ def snapshot(get, repo, start, now):
         row = report_claim(get, repo, claim, now)
         row["claim_commit"] = oid
         report["tasks"].append(row)
+        if row["status"] == "complete":
+            for pr in row["prs"]:
+                if pr["closed"] or pr["merged"] or pr["number"] in checked_prs:
+                    continue
+                checked_prs.add(pr["number"])
+                runs = approval_runs(get, pr)
+                if runs:
+                    report["waiting"].append(dict(issue=row["issue"], pr=pr["number"],
+                                                  head=pr["head"], reason="ci_approval_required",
+                                                  runs=runs))
         report["alerts"].extend(dict(issue=claim["issue"], reason=r) for r in row["alerts"])
     for issue in pages(get, "/issues", state="open", labels="8i:ready"):
         if ("pull_request" in issue or issue["number"] in claimed
@@ -391,6 +420,8 @@ def main():
     with path.open("x", encoding="utf-8") as file:
         json.dump(report, file, sort_keys=True)
     print("Claims:", len(report["tasks"]), "alerts:", len(report["alerts"]))
+    for wait in report["waiting"]:
+        print(f'::notice::PR #{wait["pr"]} awaiting Actions approval ({len(wait["runs"])} runs)')
     for alert in report["alerts"]:
         print(f'::error::Issue #{alert["issue"]} {alert["reason"]}')
     return int(bool(report["alerts"]))
