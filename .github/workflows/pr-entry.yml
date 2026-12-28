@@ -19,7 +19,24 @@ jobs:
             const pr = context.payload.pull_request
             if (!pr) core.setFailed('PR entry requires a pull_request event')
 
-            const text = pr.body || ''
+            let text = pr.body || ''
+            // The receipt writer uses GITHUB_TOKEN, so editing the body need not trigger another run.
+            const repair = /^8i\/repair-([1-9][0-9]*)$/.exec(pr.head.ref)
+            if (repair && pr.user.id === 354557845 && pr.draft &&
+                pr.head.repo?.id === 1461281689 && pr.base.repo.id === 1461281689 &&
+                text.startsWith('Refs #' + repair[1] + '\n') && !text.includes('Closes #')) {
+              const expected = text + '\n\nCloses #' + repair[1]
+              for (let attempt = 0; attempt < 24; ++attempt) {
+                const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number})
+                if (current.head.sha !== pr.head.sha || current.base.sha !== pr.base.sha ||
+                    current.state !== 'open' || current.user.id !== pr.user.id) {
+                  return core.setFailed('Delivery changed during verification')
+                }
+                if (current.body === expected) { text = current.body; break }
+                if (current.body !== text) return core.setFailed('Unexpected delivery edit')
+                await new Promise(resolve => setTimeout(resolve, 5000))
+              }
+            }
             const closing = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:(?<owner>[A-Za-z0-9_.-]+)\/(?<repo>[A-Za-z0-9_.-]+))?#(?<number>\d+)/gi
             const refs = [...text.matchAll(closing)].map(match => ({
               owner: match.groups.owner || context.repo.owner,

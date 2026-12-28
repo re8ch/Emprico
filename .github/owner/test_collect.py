@@ -196,7 +196,15 @@ class Collect(unittest.TestCase):
 
     def test_no_untrusted_checkout(self):
         path = Path(__file__).resolve().parents[1]/"workflows"/"owner-collect.yml"
-        workflow = path.read_text()
+        workflow, link = path.read_text().split("  link:\n")
+        self.assertIn("needs: collect", link)
+        self.assertIn("pull-requests: write", link)
+        self.assertIn("collect.py link", link)
+        self.assertEqual(link.count("persist-credentials: false"), 2)
+        self.assertEqual(link.count("ref: ${{ github.sha }}"), 1)
+        for value in ("contents: write", "issues: write", "actions: write", "secrets.",
+                      "download-artifact", "pull_request_target", "head.sha }}"):
+            self.assertNotIn(value, link)
         self.assertEqual(workflow.count("persist-credentials: false"),2)
         self.assertEqual(workflow.count("ref: ${{ github.sha }}"),1)
         self.assertIn('workflows: ["Validate"]', workflow)
@@ -206,3 +214,61 @@ class Collect(unittest.TestCase):
                       "multi_delivery", "owner_dispatch", "workflow_dispatch",
                       "pull-requests: write", "actions: write"):
             self.assertNotIn(value,workflow)
+
+    def leaf(self):
+        import owner_peer as peer
+        self.issue.update(title="Collector incorrectly counts labels", body="Related #5. Repair this defect.",
+                          sub_issues_summary={"total": 0})
+        task = self.issue["title"] + "\n\n" + self.issue["body"]
+        self.state.update(task_sha256=hashlib.sha256(task.encode()).hexdigest())
+        meta = dict(issue=7, agent="solaris", fence=self.state["fence"])
+        order = dict(meta, revision=BASE, task=task)
+        solution = dict(plan=["fix"], changes=[], tokens=4)
+        verdict = dict(meta, reviewer="zenith", digest=peer.digest(solution),
+                       review=dict(approved=True, tokens=8, notes="verified"))
+        result = dict(order=order, solution=solution, verdict=verdict)
+        self.state["consumed"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+        self.rows = []
+        for prefix, value in [(peer.ORDER, order), (peer.SOLUTION, dict(meta,solution=solution)),
+                              (peer.REVIEW, verdict)]:
+            self.rows.append(dict(user=dict(type="Bot",login=peer.ACTIONS if prefix==peer.ORDER else peer.APP),
+                                  body=prefix + json.dumps(value),created_at="t",updated_at="t"))
+        self.run_event()
+
+    def link(self):
+        def api(method, path, data):
+            route = path[len(q.ROOT):].split("?")[0]
+            if route == "/issues/7/comments":
+                return self.rows
+            if route == "/pulls/8":
+                if method == "PATCH":
+                    self.assertEqual(set(data), {"body"})
+                    self.writes.append((method, route))
+                    self.pr.update(data)
+                return self.pr
+            return self.api(method, path, data)
+        c.link_after_collection(api, self.event, self.env)
+
+    def test_link_uses_claim_not_referenced_parent_once(self):
+        self.leaf()
+        original = self.pr["body"]
+        self.link()
+        self.link()
+        self.assertEqual(self.pr["body"], original + "\n\nCloses #7")
+        self.assertEqual(self.writes.count(("PATCH","/pulls/8")),1)
+
+    def test_link_holds_parent_or_modified_delivery(self):
+        self.leaf()
+        self.issue["sub_issues_summary"]["total"] = 4
+        self.link()
+        self.issue["sub_issues_summary"]["total"] = 0
+        self.pr["body"] += "\nHuman changes"
+        self.link()
+        self.assertNotIn(("PATCH","/pulls/8"),self.writes)
+
+    def test_link_requires_matching_consumption(self):
+        self.leaf()
+        self.state["consumed"] = "1"*64
+        with self.assertRaises(ValueError):
+            self.link()
+        self.assertNotIn(("PATCH","/pulls/8"),self.writes)
