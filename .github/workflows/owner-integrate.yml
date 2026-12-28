@@ -1,7 +1,7 @@
 name: Integrate reviewed worker repairs
 on:
   workflow_run:
-    workflows: ["Collect trusted delivery receipt"]
+    workflows: ["Collect trusted delivery receipt", "Validate", "Collaboration", "CodeQL"]
     types: [completed]
   schedule:
     - cron: '4,19,34,49 * * * *'
@@ -17,7 +17,10 @@ jobs:
       github.ref == 'refs/heads/main' && github.ref_protected &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.path == '.github/workflows/owner-collect.yml'))
+        (github.event.workflow_run.path == '.github/workflows/owner-collect.yml' ||
+         (github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.head_repository.id == github.event.repository.id &&
+          startsWith(github.event.workflow_run.head_branch, '8i/repair-')))))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
@@ -42,3 +45,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OWNER_PRODUCT: '1'
         run: python3 -m product.github_apps.owner_integrate
+
+  follow-up:
+    needs: integrate
+    if: needs.integrate.outputs.merged == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+
+      - name: Dispatch owner-finalize.yml for the verified main merge
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run owner-finalize.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+      - name: Dispatch owner-benchmark.yml for the verified main merge
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run owner-benchmark.yml --repo "$GITHUB_REPOSITORY" --ref main
