@@ -203,14 +203,13 @@ class Collect(unittest.TestCase):
     def test_no_untrusted_checkout(self):
         path = Path(__file__).resolve().parents[1]/"workflows"/"owner-collect.yml"
         workflow, link = path.read_text().split("  link:\n")
-        link, finish = link.split("  finish:\n")
-        self.assertIn("needs: link", finish)
+        finish = (path.parent / "owner-integrate.yml").read_text()
         self.assertIn("checks: read", finish)
         self.assertIn("contents: write", finish)
         self.assertIn("pull-requests: write", finish)
-        self.assertIn("python3 -I .github/owner/finish.py", finish)
-        self.assertEqual(finish.count("persist-credentials: false"), 2)
-        self.assertEqual(finish.count("ref: ${{ github.sha }}"), 1)
+        self.assertIn("python3 -m product.github_apps.owner_integrate", finish)
+        self.assertEqual(finish.count("persist-credentials: false"), 1)
+        self.assertIn("repository: 8iops/agent-gitops", finish)
         for value in ("issues: write", "actions: write", "secrets.", "download-artifact",
                       "pull_request_target", "ref: ${{ github.event", "scripts/", "tests/"):
             self.assertNotIn(value, finish)

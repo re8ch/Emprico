@@ -17,7 +17,7 @@ permissions:
 jobs:
   entry:
     if: github.event_name == 'pull_request' && github.event.action != 'closed'
-    uses: re8ch/Emprico/.github/workflows/pr-entry.yml@2f7573215ee3e913a3e4248275ef833ef3fcf87a
+    uses: re8ch/Emprico/.github/workflows/pr-entry.yml@b6e486887c855e4c4e26ce6744cc731f3d4796fc
   state:
     name: Project ordered events
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id
