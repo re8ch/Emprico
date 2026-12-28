@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: b6ff7e064da57696ff0c9b0e33630afa3b7e69c5
+          ref: 4c5b6e9d46ff8bebd9e2fa75a95d9be540c0e5ba
           persist-credentials: false
           sparse-checkout: |
             product/github_apps
