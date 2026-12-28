@@ -1,6 +1,9 @@
 name: Collaboration
 
 on:
+  workflow_dispatch:
+  schedule:
+    - cron: '32 4 * * *'
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review, closed]
   issues:
@@ -16,4 +19,27 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.action != 'closed'
     uses: re8ch/Emprico/.github/workflows/pr-entry.yml@309da81d020078d728845a540a8c24718cb8c78d
   state:
-    uses: re8ch/Emprico/.github/workflows/state.yml@309da81d020078d728845a540a8c24718cb8c78d
+    name: Project ordered events
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: emprico-state-reconciliation
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e8ac5ff015498c18c82eb0c9389146acb464990b
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/owner/project_state.py
+      - name: Reconcile current GitHub evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/owner/project_state.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ordered-events-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/events.jsonl
+          retention-days: 90
