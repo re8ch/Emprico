@@ -1,5 +1,8 @@
 name: R640 owner dispatch
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-dispatch.yml']
   issues:
     types: [opened, reopened, labeled]
   issue_comment:
@@ -16,8 +19,8 @@ jobs:
     if: >-
       github.repository == 're8ch/Emprico' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'issues' && github.event.action != 'labeled' &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) ||
+       github.event_name == 'push' ||
+       (github.event_name == 'issues' && github.event.action != 'labeled') ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
         github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
         (startsWith(github.event.comment.body, '8i-solution-v1') ||
@@ -28,6 +31,7 @@ jobs:
       group: 8i-product-coordinator
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
       issues: write
       pull-requests: read
@@ -42,7 +46,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -51,7 +55,15 @@ jobs:
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -P -m product.github_apps.multi_delivery coordinate
+        run: |
+          set -o pipefail
+          python3 -P -m product.github_apps.multi_delivery coordinate | tee "$RUNNER_TEMP/diagnosis.log"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: diagnosis-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diagnosis.log
+          retention-days: 30
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.stage.outputs.digest != ''
         with:
@@ -133,7 +145,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -182,7 +194,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -273,7 +285,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -321,7 +333,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -412,7 +424,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 87ce0e6374b4e4de588982b6d1103be304dc6556
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -434,3 +446,36 @@ jobs:
           path: ${{ runner.temp }}/workflow-failure.json
           retention-days: 30
           if-no-files-found: error
+
+  reconcile:
+    needs: [coordinator, publish]
+    if: always() && needs.coordinator.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: 8i-product-reconcile
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 8iops/agent-gitops
+          ref: 3bcae8a12ada758e4d7c9e32abf4f71411d5088f
+          persist-credentials: false
+          path: .owner-control
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python3 -P -m product.github_apps.owner_reconcile | tee "$RUNNER_TEMP/reconcile.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: reconcile-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reconcile.json
+          retention-days: 30

@@ -69,7 +69,7 @@ def collect(repository, limit, collected_at):
                 "review_count": pull["reviews"]["totalCount"],
             },
             "license": {
-                "spdx": license_data.get("license", {}).get("spdx_id"),
+                "spdx": (license_data.get("license") or {}).get("spdx_id"),
                 "training_eligible": False,
                 "review_status": "pending",
             },
