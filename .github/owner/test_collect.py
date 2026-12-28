@@ -1,0 +1,134 @@
+"""Run locally with the pinned .owner-control checkout. No network or model calls."""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+with patch.dict(os.environ, OWNER_PRODUCT="1", GITHUB_REPOSITORY="re8ch/Emprico",
+                GITHUB_REPOSITORY_ID="1461281689"):
+    import collect as c
+
+q = c.q
+BASE, HEAD, OID, NEXT = (x * 40 for x in "abcd")
+DIGEST = "e" * 64
+
+
+class Collect(unittest.TestCase):
+    def setUp(self):
+        self.writes = []
+        self.pointer = OID
+        self.repo = dict(id=c.RID, full_name=c.REPOSITORY, default_branch="main")
+        app = dict(id=c.APP_USER, login=c.APP, type="Bot")
+        bot = dict(id=c.ACTIONS_USER, login=c.BOT, type="Bot")
+        self.env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="pull_request_target",
+                        GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
+                        GITHUB_REPOSITORY=c.REPOSITORY, GITHUB_REPOSITORY_ID=str(c.RID),
+                        GITHUB_ACTOR=c.APP, GITHUB_ACTOR_ID=str(c.APP_USER), GITHUB_SHA=BASE)
+        self.state = dict(issue=7, agent="solaris", url=q.valid_issue(7), project=q.PROJECT,
+                          approval="101", multi=True, state="unconfirmed", expires=120,
+                          fence="a"*32, transition="b"*32, revision=BASE, run="33",
+                          task_sha256=hashlib.sha256(b"Title\n\nBody").hexdigest(),
+                          consumed="b"*64, handoff=dict(head=HEAD, digest=DIGEST, attempt="1"))
+        self.pr = dict(user=app, number=8, state="open", draft=True, created_at="2026-12-28T00:01:00Z",
+                       base=dict(repo=self.repo, ref="main", sha=BASE),
+                       head=dict(repo=self.repo, ref="8i/repair-7", sha=HEAD),
+                       title="8i solaris repair for #7",
+                       body=f"Refs #7\n\nWorker: solaris\n\nBase: `{BASE}`\n\nPatch SHA256: `{DIGEST}`\n\nReceipt: 33/1")
+        self.event = copy.deepcopy(dict(action="opened", sender=dict(app), number=8,
+                                        repository=self.repo, pull_request=self.pr))
+        self.issue = dict(number=7, id=101, html_url=self.state["url"], state="open", locked=False,
+                          assignees=[], title="Title", body="Body", labels=[dict(name=c.LABEL)])
+        self.label = dict(event="labeled", label=dict(name=c.LABEL), actor=bot,
+                          created_at="2026-12-28T00:00:00Z")
+        self.commit = dict(author=bot, sha=HEAD, parents=[dict(sha=BASE)],
+                           commit=dict(verification=dict(verified=True),
+                                       message=self.pr["title"]+"\n\nReviewed patch SHA256 "+DIGEST))
+
+    def api(self, method, path, data):
+        self.assertTrue(path.startswith(q.ROOT+"/"))
+        route = path[len(q.ROOT):].split("?")[0]
+        if method == "GET":
+            if route == "/git/ref/heads/8i-claims/issue-7":
+                return dict(ref="refs/heads/8i-claims/issue-7", object=dict(type="commit", sha=self.pointer))
+            if route == "/git/commits/" + self.pointer:
+                return dict(sha=self.pointer, tree=dict(sha=BASE), message=q.PREFIX+json.dumps(self.state))
+            return {"/pulls":[self.pr], "/commits/"+HEAD:self.commit,
+                    "/issues/7":self.issue, "/issues/7/events":[self.label]}[route]
+        self.writes.append((method,route))
+        if method == "POST" and route == "/git/commits":
+            self.assertEqual(data["parents"],[OID])
+            self.assertEqual(data["tree"],BASE)
+            self.saved = json.loads(data["message"].removeprefix(q.PREFIX))
+            self.assertEqual(self.saved["state"],"complete")
+            self.assertEqual(self.saved["receipt"],DIGEST)
+            return dict(sha=NEXT)
+        if method == "PATCH" and route == "/git/refs/heads/8i-claims/issue-7":
+            self.assertEqual(data,dict(sha=NEXT,force=False))
+            self.state = self.saved
+            self.pointer = NEXT
+            return
+        self.assertEqual((method,route),("DELETE","/issues/7/labels/agent%3Aworking"))
+        self.issue["labels"] = []
+
+    def run_event(self):
+        c.collect(self.api,self.event,self.env)
+
+    def test_exact_delivery_and_replay(self):
+        self.run_event()
+        self.run_event()
+        self.assertEqual([m for m,_ in self.writes],["POST","PATCH","DELETE"])
+
+    def test_already_ready(self):
+        self.pr["draft"] = False
+        self.run_event()
+        self.assertFalse(self.pr["draft"])
+        self.assertEqual(self.pointer,NEXT)
+
+    def test_untrusted_changes(self):
+        for change in [
+            lambda:self.env.update(GITHUB_REF_PROTECTED="false"),
+            lambda:self.env.update(GITHUB_ACTOR_ID="12"),
+            lambda:self.event["sender"].update(id=111),
+            lambda:self.event.update(action="reopened"),
+            lambda:self.event["pull_request"]["user"].update(id=42),
+            lambda:self.event["pull_request"].update(performed_via_github_app=dict(id=22)),
+            lambda:self.event["pull_request"]["head"].update(ref="8i/repair-7;echo"),
+            lambda:self.event["pull_request"]["head"].update(repo=dict(id=8, full_name="fork/repo")),
+            lambda:self.event["pull_request"]["base"].update(ref="dev"),
+            lambda:self.pr.update(state="closed"),
+            lambda:self.pr.update(number=9),
+            lambda:self.pr["user"].update(id=1),
+            lambda:self.pr.update(body="other"),
+            lambda:self.pr["head"].update(sha=OID),
+            lambda:self.commit["commit"]["verification"].update(verified=False),
+            lambda:self.commit.update(parents=[dict(sha=OID)]),
+            lambda:self.state["handoff"].update(attempt="2"),
+            lambda:self.state.update(approval="2"),
+            lambda:self.issue.update(assignees=[dict(login="other")]),
+            lambda:self.issue.update(locked=True),
+            lambda:self.issue.update(body="another task"),
+            lambda:self.label.update(actor=dict(login="person",id=42)),
+        ]:
+            self.setUp()
+            change()
+            with self.assertRaises(ValueError):
+                self.run_event()
+            self.assertFalse(self.writes)
+
+    def test_lost_race(self):
+        with patch.object(q,"advance",return_value=None):
+            self.run_event()
+        self.assertFalse(self.writes)
+
+    def test_no_untrusted_checkout(self):
+        path = Path(__file__).resolve().parents[1]/"workflows"/"owner-collect.yml"
+        workflow = path.read_text()
+        self.assertEqual(workflow.count("persist-credentials: false"),2)
+        self.assertEqual(workflow.count("ref: ${{ github.sha }}"),1)
+        for value in ("pull_request.head.sha", "pull_request.head.ref }}", "secrets.",
+                      "multi_delivery", "owner_dispatch", "workflow_dispatch",
+                      "pull-requests: write", "actions: write"):
+            self.assertNotIn(value,workflow)

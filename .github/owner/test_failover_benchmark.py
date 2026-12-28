@@ -1,0 +1,130 @@
+"""Offline queue history. No GitHub credentials or network required."""
+import json
+import unittest
+
+import benchmark as b
+
+REPO = "example/product"
+START = 1700000000
+OLD, NEW, FIRST, TRANSFER, LAST, TREE = (k * 40 for k in "abcdef")
+TASK = "Private input text"
+
+
+class CollectorIdentity(unittest.TestCase):
+    def test_workflow_identity(self):
+        path = ".github/workflows/owner-collect.yml"
+
+        def get(route):
+            self.assertEqual(route, "/actions/workflows/owner-collect.yml")
+            return dict(id=77, path=path)
+
+        b.verify_collector(get, dict(path=path, workflow_id=77))
+        for bad in (76, "77", True):
+            with self.assertRaises(ValueError):
+                b.verify_collector(get, dict(path=path, workflow_id=bad))
+        with self.assertRaises(ValueError):
+            b.verify_collector(lambda _: dict(id=77, path="other"), dict(path=path, workflow_id=77))
+        b.verify_collector(self.fail, dict(path=".github/workflows/validate.yml"))
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        self.old = dict(multi=True, issue=7, approval="333", agent="zenith", revision=OLD,
+                        state="unconfirmed", project="8i:product", fence="1"*32, expires=START+300,
+                        task_sha256=b.digest(TASK), url=f"https://github.com/{REPO}/issues/7")
+        self.new = dict(self.old, agent="solaris", revision=NEW, failover="solver_timeout",
+                        previous=FIRST, fence="2"*32, expires=START+2100)
+        self.claim = dict(self.new, state="complete", receipt="4"*64)
+        self.records = {FIRST:(self.old, OLD), TRANSFER:(self.new, FIRST), LAST:(self.claim, TRANSFER)}
+        self.comparison = dict(status="ahead", files=[
+            dict(filename=".github/workflows/owner-dispatch.yml", status="modified")])
+        self.events = []
+        for claim, when in ((self.old, 4), (self.new, 1808)):
+            self.event(claim, when, "8i-multi-v1", dict(revision=claim["revision"], task=TASK))
+        solution = dict(plan=["Test"], tokens=10, changes=[dict(path="x", old="a", new="b")])
+        self.event(self.new, 1890, "8i-solution-v1", dict(solution=solution))
+        self.event(self.new, 1930, "8i-review-v1", dict(reviewer="zenith",
+                   digest=b.digest(json.dumps(solution, sort_keys=True)),
+                   review=dict(approved=True, tokens=4, notes="Good")))
+
+    def event(self, claim, offset, marker, values):
+        actor = "github-actions[bot]" if marker == "8i-multi-v1" else "8i-agent[bot]"
+        meta = {k:claim[k] for k in ("agent","issue","fence")}
+        when = b.stamp(START+offset)
+        self.events.append(dict(user=dict(type="Bot", login=actor), id=len(self.events)+1,
+                                created_at=when, updated_at=when,
+                                body=marker+"\n"+json.dumps(dict(meta, **values))))
+
+    def get(self, path, **params):
+        if path.startswith("/git/commits/"):
+            oid = path.split("/")[-1]
+            claim, parent = self.records[oid]
+            return dict(sha=oid, parents=[dict(sha=parent)], tree=dict(sha=TREE),
+                        message=b.PREFIX+json.dumps(claim))
+        if path == "/git/matching-refs/heads/8i-claims/":
+            return [dict(ref="refs/heads/8i-claims/issue-7", object=dict(sha=LAST))]
+        if path == "/compare/"+OLD+"..."+NEW:
+            return self.comparison
+        if path == "/issues/7/comments":
+            return self.events
+        if path == "/issues/7":
+            return dict(body=TASK)
+        if path == "/pulls":
+            return [dict(user=dict(login="github-actions[bot]"), number=11,
+                         created_at=b.stamp(START+1950), draft=False,
+                         head=dict(repo=dict(full_name=REPO), sha="9"*40),
+                         closed_at=b.stamp(START+2000), merged_at=b.stamp(START+2000))]
+        if path == "/issues":
+            return []
+        self.fail(path)
+
+    def row(self):
+        return b.snapshot(self.get, REPO, START, START+2500)["tasks"][0]
+
+    def test_history_timing_and_partial_usage(self):
+        row = self.row()
+        old = row["previous_attempt"]
+        self.assertEqual((old["outcome"],old["agent"],row["agent"]),("solver_timeout","zenith","solaris"))
+        self.assertEqual(old["claim_commit"],FIRST)
+        self.assertEqual((row["first_claimed"],row["claimed"]),(START,START+1800))
+        self.assertEqual((row["seconds_to_pr"],row["attempt_seconds_to_pr"]),(1950,150))
+        self.assertEqual(row["tokens"],14)
+        self.assertEqual(row["attempt_tokens"],14)
+        self.assertIsNone(old["tokens"])
+        self.assertIsNone(row["total_tokens"])
+        self.assertTrue(row["tokens_missing"])
+        self.assertEqual(row["alerts"],[])
+        self.assertNotIn(TASK,json.dumps(row))
+        self.assertNotIn(self.old["fence"],json.dumps(row))
+
+    def test_pending_transfer_has_no_known_usage(self):
+        self.events = self.events[:2]
+        self.claim.update(state="unconfirmed")
+        self.claim.pop("receipt")
+        row = self.row()
+        self.assertIsNone(row["tokens"])
+        self.assertIsNone(row["attempt_tokens"])
+        self.assertIsNone(row["total_tokens"])
+
+    def test_untrusted_chains(self):
+        for change in [
+            lambda:self.old.update(previous=LAST),
+            lambda:self.old.update(failover="solver_timeout"),
+            lambda:self.old.update(consumed="5"*64),
+            lambda:self.old.update(agent="solaris"),
+            lambda:self.old.update(fence=self.claim["fence"]),
+            lambda:self.old.update(expires=START+301),
+            lambda:self.old.update(approval="125"),
+            lambda:self.old.update(task_sha256="8"*64),
+            lambda:self.claim.update(round=2),
+            lambda:self.claim.pop("failover"),
+            lambda:self.claim.update(failover="another_kind"),
+            lambda:self.records.update({TRANSFER:(self.new, LAST)}),
+            lambda:self.comparison["files"][0].update(filename="internal/source.go"),
+            lambda:self.events.pop(0),
+            lambda:self.event(self.old,1801,"8i-solution-v1",dict(solution={})),
+        ]:
+            self.setUp()
+            change()
+            with self.assertRaises(ValueError):
+                self.row()

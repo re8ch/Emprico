@@ -1,0 +1,108 @@
+"""Acknowledge exactly one signed app delivery. Never run a coordinator or PR code."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".owner-control"))
+from product.github_apps import owner_queue as q
+from product.github_apps.installer import github_api
+from product.github_apps.owner_handoff import APP, APP_USER
+from product.github_apps.owner_reconcile import BOT, LABEL, delivery
+
+REPOSITORY = "re8ch/Emprico"
+RID = 1461281689
+APP_ID = 5684175
+ACTIONS_USER = 41898282
+
+
+def trusted_bot(user):
+    return user["type"] == "Bot" and user["id"] == APP_USER and user["login"] == APP
+
+
+def check_pr(pr, number, branch, head, base):
+    # The App's immutable bot ID is present even when performed_via_github_app is null.
+    app = pr.get("performed_via_github_app")
+    q.require((app is None or app["id"] == APP_ID) and trusted_bot(pr["user"])
+              and pr["number"] == number and pr["state"] == "open"
+              and type(pr["draft"]) is bool
+              and pr["head"]["ref"] == branch and pr["head"]["sha"] == head
+              and pr["base"]["ref"] == "main" and pr["base"]["sha"] == base
+              and all(pr[k]["repo"]["id"] == RID and pr[k]["repo"]["full_name"] == REPOSITORY
+                      for k in ("head", "base")))
+
+
+def context(event, env):
+    q.require(env["GITHUB_ACTIONS"] == "true" and env["GITHUB_EVENT_NAME"] == "pull_request_target"
+              and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"
+              and env["GITHUB_REPOSITORY"] == q.REPO == REPOSITORY
+              and env["GITHUB_REPOSITORY_ID"] == str(RID) and q.SCOPE == f"re8ch/id-{RID}"
+              and env["GITHUB_ACTOR"] == APP and env["GITHUB_ACTOR_ID"] == str(APP_USER)
+              and event["action"] == "opened" and trusted_bot(event["sender"])
+              and event["repository"]["id"] == RID and event["repository"]["default_branch"] == "main")
+    pr, number = event["pull_request"], event["number"]
+    branch, head, base = pr["head"]["ref"], pr["head"]["sha"], env["GITHUB_SHA"]
+    match = re.fullmatch(r"8i/repair-([1-9][0-9]{0,9})", branch)
+    q.require(match and type(number) is int and number > 0 and pr["draft"] is True
+              and re.fullmatch(q.HEX40, head) and re.fullmatch(q.HEX40, base))
+    check_pr(pr, number, branch, head, base)
+    return int(match[1]), number, branch, head, base
+
+
+def collect(api, event, env):
+    n, number, branch, head, base = context(event, env)
+    state = q.status(api, n)
+    q.require(state and state["state"] in ("unconfirmed", "complete") and state.get("multi") is True
+              and state["revision"] == base and state["handoff"]["head"] == head
+              and re.fullmatch("[1-9][0-9]*", state["run"])
+              and re.fullmatch("[1-9][0-9]*", state["handoff"]["attempt"])
+              and re.fullmatch("[a-f0-9]{64}", state["consumed"]))
+    digest = state["handoff"]["digest"]
+    q.require(re.fullmatch("[a-f0-9]{64}", digest) and state.get("receipt", digest) == digest)
+    expected = dict(state, state="complete", receipt=digest)
+    pr = delivery(api, expected)
+    q.require(pr)
+    check_pr(pr, number, branch, head, base)
+    route = f"/issues/{n}"
+
+    def owned(oid):
+        labels = [e for e in q.pages(api, route + "/events")
+                  if e["event"] in ("labeled", "unlabeled") and e["label"]["name"] == LABEL]
+        item = api("GET", q.ROOT + route, None)
+        names = {x["name"] for x in item["labels"]}
+        if LABEL not in names:
+            return False
+        text = item["title"] + "\n\n" + (item["body"] or "")
+        q.require(item["number"] == n and item["html_url"] == state["url"]
+                  and str(item["id"]) == state["approval"] and "pull_request" not in item
+                  and item["state"] == "open" and not item["assignees"] and not item["locked"]
+                  and not names.intersection({"agent:blocked", "do not automate", "8i:ready"})
+                  and hashlib.sha256(text.encode()).hexdigest() == state["task_sha256"]
+                  and labels and labels[-1]["event"] == "labeled"
+                  and labels[-1]["actor"]["login"] == BOT and labels[-1]["actor"]["id"] == ACTIONS_USER
+                  and labels[-1]["created_at"] <= pr["created_at"] and q.head(api, n) == oid)
+        return True
+
+    if not owned(state["oid"]):
+        return
+    if state["state"] == "unconfirmed":
+        saved = q.advance(api, state, expected)
+        if not saved:  # Another trusted collector won the claim CAS.
+            return
+        state = saved
+    live = delivery(api, state)
+    q.require(live)
+    check_pr(live, number, branch, head, base)
+    if not owned(state["oid"]):
+        return
+    api("DELETE", q.ROOT + route + "/labels/" + quote(LABEL, safe=""), None)
+    after = api("GET", q.ROOT + route, None)
+    q.require(LABEL not in {x["name"] for x in after["labels"]})
+
+
+if __name__ == "__main__":
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+        collect(github_api(os.environ.pop("GH_TOKEN")), json.load(stream), os.environ)
