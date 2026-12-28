@@ -76,6 +76,26 @@ class DatasetTest(unittest.TestCase):
         }
         return module, timestamp, payload
 
+    def test_collector_rejects_invalid_limits_before_fetching(self):
+        module, timestamp, payload = self.collector_fixture()
+        for limit in (0, -1, 101, True, 1.5, "2"):
+            with self.subTest(limit=limit):
+                with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
+                    with self.assertRaisesRegex(ValueError, "limit"):
+                        list(module.collect("example/project", limit, timestamp))
+                gh.assert_not_called()
+
+    def test_collector_accepts_limit_boundaries(self):
+        module, timestamp, payload = self.collector_fixture()
+        for limit in (1, 100):
+            with self.subTest(limit=limit):
+                with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
+                    (record,) = module.collect("example/project", limit, timestamp)
+                self.assertEqual(record["pull_request"]["number"], 7)
+                self.assertEqual(gh.call_count, 2)
+                self.assertEqual(gh.call_args.args[:2], ("api", "graphql"))
+                self.assertIn(f"limit={limit}", gh.call_args.args)
+
     def test_collector_rejects_invalid_timestamps_before_fetching(self):
         module, _, payload = self.collector_fixture()
         for timestamp in (

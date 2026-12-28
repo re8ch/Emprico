@@ -79,6 +79,9 @@ query($id:ID!,$cursor:String!) {{
 
 
 def collect(repository, limit, collected_at):
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+
     timestamp_error = "collected_at must be a valid date-time with an explicit timezone"
     if not isinstance(collected_at, str) or not re.fullmatch(
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?"
