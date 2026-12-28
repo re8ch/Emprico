@@ -1,0 +1,44 @@
+name: Integrate reviewed worker repairs
+on:
+  workflow_run:
+    workflows: ["Collect trusted delivery receipt"]
+    types: [completed]
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: worker-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: >-
+      github.repository_id == '1461281689' && github.repository == 're8ch/Emprico' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/owner-collect.yml'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      issues: read
+    outputs:
+      merged: ${{ steps.gate.outputs.merged }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 8iops/agent-gitops
+          ref: b6ff7e064da57696ff0c9b0e33630afa3b7e69c5
+          persist-credentials: false
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - id: gate
+        name: Recheck signed worker patch, peer review, live CI and branch policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_PRODUCT: '1'
+        run: python3 -m product.github_apps.owner_integrate
