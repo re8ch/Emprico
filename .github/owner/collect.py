@@ -11,23 +11,24 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".owner-control"))
 from product.github_apps import owner_queue as q
 from product.github_apps.installer import github_api
-from product.github_apps.owner_handoff import APP, APP_USER
+from product.github_apps import owner_identity as identity
 from product.github_apps.owner_reconcile import BOT, LABEL, delivery
 
 REPOSITORY = "re8ch/Emprico"
 RID = 1461281689
-APP_ID = 5684175
 ACTIONS_USER = 41898282
 
 
-def trusted_bot(user):
-    return user["type"] == "Bot" and user["id"] == APP_USER and user["login"] == APP
+def trusted_bot(user, env):
+    return (identity.event_actor(user) and env["GITHUB_ACTOR"] == user["login"]
+            and env["GITHUB_ACTOR_ID"] == str(user["id"]))
 
 
-def check_pr(pr, number, branch, head, base):
+def check_pr(pr, number, branch, head, base, actor):
     # The App's immutable bot ID is present even when performed_via_github_app is null.
     app = pr.get("performed_via_github_app")
-    q.require((app is None or app["id"] == APP_ID) and trusted_bot(pr["user"])
+    q.require((app is None or app["id"] == identity.app_id(pr["user"]))
+              and identity.event_actor(pr["user"]) and pr["user"]["login"] == actor
               and pr["number"] == number and pr["state"] == "open"
               and type(pr["draft"]) is bool
               and pr["head"]["ref"] == branch and pr["head"]["sha"] == head
@@ -41,7 +42,6 @@ def context(api, event, env):
               and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"
               and env["GITHUB_REPOSITORY"] == q.REPO == REPOSITORY
               and env["GITHUB_REPOSITORY_ID"] == str(RID) and q.SCOPE == f"re8ch/id-{RID}"
-              and env["GITHUB_ACTOR"] == APP and env["GITHUB_ACTOR_ID"] == str(APP_USER)
               and event["action"] == "completed" and event["repository"]["full_name"] == REPOSITORY
               and event["repository"]["id"] == RID and event["repository"]["default_branch"] == "main")
     # A workflow_run payload may have no pull_requests. Bind to the actual
@@ -57,12 +57,12 @@ def context(api, event, env):
         q.require(row["id"] == run_id and row["run_attempt"] == attempt
                   and row["workflow_id"] == 421231381 and row["path"] == ".github/workflows/validate.yml"
                   and row["event"] == "pull_request" and row["status"] == "completed"
-                  and row["conclusion"] == "success" and trusted_bot(row["actor"])
+                  and row["conclusion"] == "success" and trusted_bot(row["actor"], env)
                   and row["head_branch"] == branch and row["head_sha"] == head
                   and row["head_repository"]["id"] == RID
                   and row["head_repository"]["full_name"] == REPOSITORY)
     q.require(live["repository"]["id"] == RID and live["repository"]["full_name"] == REPOSITORY
-              and trusted_bot(live["triggering_actor"]))
+              and trusted_bot(live["triggering_actor"], env))
     jobs = api("GET", q.ROOT + f"/actions/runs/{run_id}/attempts/{attempt}/jobs", None)
     q.require(jobs["total_count"] == len(jobs["jobs"]) == 1)
     job, = jobs["jobs"]
@@ -123,7 +123,8 @@ def link_verified(api, state, pr):
     q.require(hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest() == state["consumed"])
     target = q.ROOT + f"/pulls/{pr['number']}"
     current = api("GET", target, None)
-    check_pr(current, pr["number"], f"8i/repair-{n}", state["handoff"]["head"], state["revision"])
+    check_pr(current, pr["number"], f"8i/repair-{n}", state["handoff"]["head"], state["revision"],
+             identity.account(state["agent"])[0])
     q.require(current["draft"] and current["body"] == pr["body"] and current["title"] == pr["title"]
               and q.head(api, n) == state["oid"] and api("GET", route, None) == item)
     body = pr["body"] + f"\n\nCloses #{n}"
@@ -138,10 +139,11 @@ def link_after_collection(api, event, env):
     state = q.status(api, n)
     q.require(state and state["state"] == "complete" and state.get("multi") is True
               and state["revision"] == base and state["handoff"]["head"] == head)
+    q.require(env["GITHUB_ACTOR"] == identity.account(state["agent"])[0])
     pr = delivery(api, state)
     if not pr:  # Already edited or no longer the exact signed receipt. No write.
         return
-    check_pr(pr, pr["number"], branch, head, base)
+    check_pr(pr, pr["number"], branch, head, base, env["GITHUB_ACTOR"])
     link_verified(api, state, pr)
 
 
@@ -156,6 +158,7 @@ def collect(api, event, env):
     digest = state["handoff"]["digest"]
     q.require(re.fullmatch("[a-f0-9]{64}", digest) and state.get("receipt", digest) == digest)
     expected = dict(state, state="complete", receipt=digest)
+    q.require(env["GITHUB_ACTOR"] == identity.account(state["agent"])[0])
     pr = delivery(api, expected)
     q.require(pr)
     number = pr["number"]
@@ -163,7 +166,7 @@ def collect(api, event, env):
     links = event["workflow_run"].get("pull_requests", [])
     q.require(links == [] or (len(links) == 1 and links[0]["number"] == number
                              and links[0]["head"]["sha"] == head and links[0]["base"]["ref"] == "main"))
-    check_pr(pr, number, branch, head, base)
+    check_pr(pr, number, branch, head, base, env["GITHUB_ACTOR"])
     route = f"/issues/{n}"
 
     def owned(oid):
@@ -190,7 +193,7 @@ def collect(api, event, env):
         state = acknowledge(api, state, expected)
     live = delivery(api, state)
     q.require(live)
-    check_pr(live, number, branch, head, base)
+    check_pr(live, number, branch, head, base, env["GITHUB_ACTOR"])
     if not owned(state["oid"]):
         return
     api("DELETE", q.ROOT + route + "/labels/" + quote(LABEL, safe=""), None)

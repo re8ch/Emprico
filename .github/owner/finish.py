@@ -214,8 +214,8 @@ def verified(api, state):
     comments = list(q.pages(api, f'/issues/{n}/comments'))
     for row in comments:
         if (row['user']['type'] != 'Bot' or row['updated_at'] != row['created_at']
-                or (row['user']['login'], row['user']['id']) not in
-                {(peer.ACTIONS, c.ACTIONS_USER), (peer.APP, 368531144)}
+                or not (c.identity.matches(row['user'], c.identity.ACTIONS)
+                        or c.identity.event_actor(row['user']))
                 or row['reactions']['-1'] or row['reactions']['confused']):
             return False
     order, solution, verdict = peer.read(comments, state)
@@ -265,15 +265,16 @@ def finish(api, event, env):
             and state['revision'] == base and state['handoff']['head'] == head
             and state['receipt'] == state['handoff']['digest'] and re.fullmatch('[0-9a-f]{64}', state['receipt'])):
         return 'no receipt'
+    q.require(env['GITHUB_ACTOR'] == c.identity.account(state['agent'])[0])
     pr = linked(api, state)
     if not pr or not pr['draft'] or pr['state'] != 'open':
         return 'no new linked draft'
-    c.check_pr(pr, pr['number'], branch, head, base)
+    c.check_pr(pr, pr['number'], branch, head, base, env["GITHUB_ACTOR"])
     target = q.ROOT + f"/pulls/{pr['number']}"
 
     def unchanged():
         live = api('GET', target, None)
-        c.check_pr(live, pr['number'], branch, head, base)
+        c.check_pr(live, pr['number'], branch, head, base, env["GITHUB_ACTOR"])
         q.require(all(live[k] == pr[k] for k in ('node_id', 'title', 'body'))
                   and q.head(api, n) == state['oid'])
         return live

@@ -18,7 +18,6 @@ class Guard(TestCase):
                             mergeable=True, mergeable_state='clean')
         self.base.issue.update(user=dict(id=61690719), reactions={'-1': 0, 'confused': 0})
         for row in self.base.rows:
-            row['user']['id'] = 41898282 if row['user']['login'] == f.peer.ACTIONS else 368531144
             row['reactions'] = {'-1': 0, 'confused': 0}
         self.writes = []
         self.checks = [dict(head_sha=fixture.HEAD, status='completed', conclusion='success',

@@ -21,12 +21,12 @@ class Collect(unittest.TestCase):
         self.writes = []
         self.pointer = OID
         self.repo = dict(id=c.RID, full_name=c.REPOSITORY, default_branch="main")
-        app = dict(id=c.APP_USER, login=c.APP, type="Bot")
+        app = dict(id=368899376, login="solaris-of-8i[bot]", type="Bot")
         bot = dict(id=c.ACTIONS_USER, login=c.BOT, type="Bot")
         self.env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_run",
                         GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
                         GITHUB_REPOSITORY=c.REPOSITORY, GITHUB_REPOSITORY_ID=str(c.RID),
-                        GITHUB_ACTOR=c.APP, GITHUB_ACTOR_ID=str(c.APP_USER), GITHUB_SHA=BASE)
+                        GITHUB_ACTOR="solaris-of-8i[bot]", GITHUB_ACTOR_ID=str(368899376), GITHUB_SHA=BASE)
         self.state = dict(issue=7, agent="solaris", url=q.valid_issue(7), project=q.PROJECT,
                           approval="101", multi=True, state="unconfirmed", expires=120,
                           fence="a"*32, transition="b"*32, revision=BASE, run="33",
@@ -86,6 +86,12 @@ class Collect(unittest.TestCase):
 
     def run_event(self):
         c.collect(self.api,self.event,self.env)
+
+    def test_other_valid_worker_cannot_collect(self):
+        self.pr["user"].update(login="zenith-of-8i[bot]", id=368899384)
+        with self.assertRaises(ValueError):
+            self.run_event()
+        self.assertFalse(self.writes)
 
     def test_exact_delivery_and_replay(self):
         self.run_event()
@@ -242,7 +248,9 @@ class Collect(unittest.TestCase):
         self.rows = []
         for prefix, value in [(peer.ORDER, order), (peer.SOLUTION, dict(meta,solution=solution)),
                               (peer.REVIEW, verdict)]:
-            self.rows.append(dict(user=dict(type="Bot",login=peer.ACTIONS if prefix==peer.ORDER else peer.APP),
+            login, uid = (c.identity.ACTIONS if prefix == peer.ORDER else
+                          c.identity.account("solaris" if prefix == peer.SOLUTION else "zenith"))
+            self.rows.append(dict(user=dict(type="Bot", login=login, id=uid),
                                   body=prefix + json.dumps(value),created_at="t",updated_at="t"))
         self.run_event()
 

@@ -34,7 +34,7 @@ class History(unittest.TestCase):
                         task_sha256=b.digest(TASK), url=f"https://github.com/{REPO}/issues/7")
         self.new = dict(self.old, agent="solaris", revision=NEW, failover="solver_timeout",
                         previous=FIRST, fence="2"*32, expires=START+2100)
-        self.claim = dict(self.new, state="complete", receipt="4"*64)
+        self.claim = dict(self.new, state="complete", receipt="4"*64, handoff=dict(head="9"*40))
         self.records = {FIRST:(self.old, OLD), TRANSFER:(self.new, FIRST), LAST:(self.claim, TRANSFER)}
         self.comparison = dict(status="ahead", files=[
             dict(filename=".github/workflows/owner-dispatch.yml", status="modified")])
@@ -48,10 +48,11 @@ class History(unittest.TestCase):
                    review=dict(approved=True, tokens=4, notes="Good")))
 
     def event(self, claim, offset, marker, values):
-        actor = "github-actions[bot]" if marker == "8i-multi-v1" else "8i-agent[bot]"
+        actor, uid = (b.identity.ACTIONS if marker == "8i-multi-v1" else
+                      b.identity.account(values.get("reviewer", claim["agent"])))
         meta = {k:claim[k] for k in ("agent","issue","fence")}
         when = b.stamp(START+offset)
-        self.events.append(dict(user=dict(type="Bot", login=actor), id=len(self.events)+1,
+        self.events.append(dict(user=dict(type="Bot", login=actor, id=uid), id=len(self.events)+1,
                                 created_at=when, updated_at=when,
                                 body=marker+"\n"+json.dumps(dict(meta, **values))))
 
@@ -70,9 +71,9 @@ class History(unittest.TestCase):
         if path == "/issues/7":
             return dict(body=TASK)
         if path == "/pulls":
-            return [dict(user=dict(login="github-actions[bot]"), number=11,
+            return [dict(user=dict(login="solaris-of-8i[bot]", type="Bot", id=368899376), number=11,
                          created_at=b.stamp(START+1950), draft=False,
-                         head=dict(repo=dict(full_name=REPO), sha="9"*40),
+                         head=dict(repo=dict(full_name=REPO), sha="9"*40, ref="8i/repair-7"),
                          closed_at=b.stamp(START+2000), merged_at=b.stamp(START+2000))]
         if path == "/issues":
             return []
@@ -81,8 +82,26 @@ class History(unittest.TestCase):
     def row(self):
         return b.snapshot(self.get, REPO, START, START+2500)["tasks"][0]
 
+    def test_actor_receipts_are_bound_to_peer_role(self):
+        events = b.multi_events(self.get, self.claim)
+        self.assertEqual([(e["kind"], e["actor_id"]) for e in events],
+                         [("order", 41898282), ("solution", 368899376), ("review", 368899384)])
+        self.events[-1]["user"] = dict(self.events[-2]["user"])
+        self.events[-2]["user"]["id"] = 368899384
+        self.assertEqual([e["kind"] for e in b.multi_events(self.get, self.claim)], ["order"])
+
+    def test_earlier_config_cannot_reopen_old_window(self):
+        def get(route, **params):
+            self.assertEqual(route, "/commits")
+            self.assertEqual(params["path"], ".github/owner/owner_identity.py")
+            return [dict(commit=dict(committer=dict(date=b.stamp(START))))]
+
+        self.assertEqual(b.start_at(get, b.stamp(START - 30)), START)
+        self.assertEqual(b.start_at(get, b.stamp(START + 30)), START + 30)
+
     def test_history_timing_and_partial_usage(self):
         row = self.row()
+        self.assertEqual(row["prs"][0]["actor_id"], 368899376)
         old = row["previous_attempt"]
         self.assertEqual((old["outcome"],old["agent"],row["agent"]),("solver_timeout","zenith","solaris"))
         self.assertEqual(old["claim_commit"],FIRST)
@@ -101,6 +120,7 @@ class History(unittest.TestCase):
         self.events = self.events[:2]
         self.claim.update(state="unconfirmed")
         self.claim.pop("receipt")
+        self.claim.pop("handoff")
         row = self.row()
         self.assertIsNone(row["tokens"])
         self.assertIsNone(row["attempt_tokens"])
