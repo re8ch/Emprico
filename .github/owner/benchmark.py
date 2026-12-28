@@ -246,6 +246,24 @@ def previous_attempt(get, claim):
     return attempt
 
 
+def idle_transfer(commit, rebound, original, tree):
+    """A rebind may only replace one unconsumed transfer directly above the first solver."""
+    require(commit["message"].startswith(PREFIX) and commit["tree"]["sha"] == tree
+            and len(commit["parents"]) == 1 and commit["parents"][0]["sha"] == original)
+    idle = json.loads(commit["message"][len(PREFIX):])
+    require(set(idle) == {"agent", "approval", "expires", "failover", "fence", "history_sha256",
+                          "issue", "multi", "previous", "project", "revision", "state",
+                          "task_sha256", "transition", "url"})
+    require(idle["multi"] is True and idle["state"] == "unconfirmed"
+            and hex_id(idle["transition"], 32) != hex_id(rebound["transition"], 32)
+            and hex_id(idle["revision"]) != rebound["revision"]
+            and number(idle["expires"]) < number(rebound["expires"])
+            and hex_id(idle["history_sha256"], 64) == rebound["history_sha256"])
+    require(rebound == dict(idle, resumed_from=commit["sha"], revision=rebound["revision"],
+                            expires=rebound["expires"], transition=rebound["transition"]))
+    return idle
+
+
 def timed_out_attempt(get, repo, claim, tip):
     """Bind one solver timeout to the actual ancestry, not a free-form previous pointer."""
     require(claim["failover"] == "solver_timeout" and claim.get("multi") is True
@@ -255,6 +273,8 @@ def timed_out_attempt(get, repo, claim, tip):
     if tip is None:
         ref = get(f"/git/ref/heads/8i-claims/issue-{issue}")
         tip = get("/git/commits/" + hex_id(ref["object"]["sha"]))
+    resume = hex_id(claim["resumed_from"]) if "resumed_from" in claim else None
+    idle = None
     # Transfer, consumption, handoff, optional reconfirmation and completion.
     seen = set()
     tree = hex_id(tip["tree"]["sha"])
@@ -267,21 +287,32 @@ def timed_out_attempt(get, repo, claim, tip):
                 and "feedback_sha256" not in step and all(step[k] == claim[k] for k in (
                     "issue", "agent", "revision", "expires", "url", "project",
                     "task_sha256", "approval", "fence", "previous", "failover")))
+        if resume is None:
+            require("resumed_from" not in step)
+        else:
+            require(step.get("resumed_from") == resume and step["history_sha256"] == claim["history_sha256"])
         seen.add(sha)
         parent = hex_id(tip["parents"][0]["sha"])
         tip = get("/git/commits/" + parent)
         require(tip["sha"] == parent)
+        if resume is not None and parent == resume:
+            require(parent not in seen and parent != oid)
+            idle = idle_transfer(tip, step, oid, tree)
+            tip = get("/git/commits/" + oid)
+            require(tip["sha"] == oid)
+            parent = oid
         if parent == oid:
             require(step["state"] == "unconfirmed" and
                     not set(step).intersection({"run", "consumed", "consumed_at", "receipt", "handoff"}))
             break
+    require(resume is None or idle is not None)
     require(parent == oid and tip["message"].startswith(PREFIX)
             and tip["tree"]["sha"] == tree and len(tip["parents"]) == 1)
     prior = json.loads(tip["message"][len(PREFIX):])
     require(prior.get("multi") is True and prior["state"] == "unconfirmed"
             and prior.get("round", 1) == 1 and prior["agent"] in AGENTS
             and prior["agent"] != claim["agent"] and hex_id(prior["fence"], 32) != claim["fence"]
-            and not set(prior).intersection({"previous", "failover", "feedback_sha256",
+            and not set(prior).intersection({"previous", "failover", "resumed_from", "feedback_sha256",
                                              "run", "consumed", "consumed_at", "receipt", "handoff"})
             and all(prior[k] == claim[k] for k in ("approval", "url", "issue", "project", "task_sha256"))
             and prior["url"] == f"https://github.com/{repo}/issues/{issue}"
@@ -297,6 +328,12 @@ def timed_out_attempt(get, repo, claim, tip):
     start = number(prior["expires"]) - 300
     transfer = number(claim["expires"]) - 300
     require(1500 <= transfer - prior["expires"] < 86400)
+    if idle is not None:
+        # The original transfer used the first solver's revision. The one-file
+        # comparison above therefore also covers the rebind itself.
+        require(idle["revision"] == revision)
+        transfer = idle["expires"] - 300
+        require(1500 <= transfer - prior["expires"] < 86400)
     events = multi_events(get, prior)
     require(len(events) == 1 and events[0]["kind"] == "order"
             and start <= events[0]["time"] <= transfer)
@@ -322,6 +359,7 @@ def report_claim(get, repo, claim, now, tip=None):
     alerts = row["alerts"]
     multi = claim.get("multi") is True
     require("failover" not in claim or multi)
+    require("resumed_from" not in claim or "failover" in claim)
     if "previous" in claim:
         require(multi and ("failover" in claim or claim.get("round") == 2))
     if multi:
@@ -332,6 +370,9 @@ def report_claim(get, repo, claim, now, tip=None):
         if "failover" in claim:
             prior = timed_out_attempt(get, repo, claim, tip)
             require(not orders or orders[0]["time"] >= start)
+            if "resumed_from" in claim:
+                require(all(e["time"] >= start for e in events))
+                row["resumed_from"] = claim["resumed_from"]
             # Keep the measured subtotal for v1 readers. The first turn has
             # no usage receipt, so the whole-task total is unknown.
             if not any("tokens" in event for event in events):

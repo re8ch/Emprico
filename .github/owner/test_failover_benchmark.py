@@ -128,3 +128,51 @@ class History(unittest.TestCase):
             change()
             with self.assertRaises(ValueError):
                 self.row()
+
+    def rebound(self):
+        self.idle_sha = "7"*40
+        self.old.update(history_sha256="a"*64, transition="1"*32)
+        self.idle = dict(self.new, history_sha256="a"*64, transition="2"*32, revision=OLD)
+        self.records[self.idle_sha] = (self.idle, FIRST)
+        self.records[TRANSFER] = (self.new, self.idle_sha)
+        for step in (self.new, self.claim):
+            step.update(resumed_from=self.idle_sha, expires=START+2105,
+                        transition="3"*32, history_sha256="a"*64)
+
+    def test_rebound_keeps_first_solver_and_one_retry(self):
+        self.rebound()
+        row = self.row()
+        self.assertEqual(row["previous_attempt"]["claim_commit"], FIRST)
+        self.assertEqual(row["resumed_from"], self.idle_sha)
+        self.assertEqual(row["seconds_to_retry"], 1805)
+        self.assertEqual(row["seconds_to_pr"], 1950)
+        self.assertEqual(row["tokens"], 14)
+        self.assertIsNone(row["total_tokens"])
+        self.assertEqual(row["alerts"], [])
+
+    def test_rebind_requires_an_idle_direct_parent(self):
+        for change in [
+            lambda:self.idle.update(consumed="6"*64),
+            lambda:self.idle.update(receipt="6"*64),
+            lambda:self.idle.update(run="11"),
+            lambda:self.idle.update(resumed_from=LAST),
+            lambda:self.idle.update(agent="zenith"),
+            lambda:self.idle.update(fence="4"*32),
+            lambda:self.idle.update(history_sha256="b"*64),
+            lambda:self.idle.update(revision="8"*40),
+            lambda:self.idle.update(transition=self.new["transition"]),
+            lambda:self.idle.update(expires=START+2099),
+            lambda:self.new.pop("resumed_from"),
+            lambda:self.claim.pop("resumed_from"),
+            lambda:self.claim.update(resumed_from=FIRST),
+            lambda:self.records.update({TRANSFER:(self.new,FIRST)}),
+            lambda:self.records.update({self.idle_sha:(self.idle,LAST)}),
+            lambda:self.comparison["files"].append(dict(filename="lib.py",status="modified")),
+            lambda:self.event(self.idle, 1801, "8i-multi-v1", dict(revision=OLD, task=TASK)),
+            lambda:self.event(self.idle, 1801, "8i-solution-v1", dict(solution={})),
+        ]:
+            self.setUp()
+            self.rebound()
+            change()
+            with self.assertRaises(ValueError):
+                self.row()
