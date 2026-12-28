@@ -443,7 +443,40 @@ def report_claim(get, repo, claim, now, tip=None):
                 row["seconds_to_pr"] += row["seconds_to_retry"]
     if len(prs) > 1:
         alerts.append("duplicate_pr")
+    if (alerts == ["review_rejected"] and not prs and issue.get("state") == "closed"
+            and issue.get("state_reason") == "completed" and issue.get("closed_at")):
+        try:
+            resolution = merged_resolution(get.closure(n), issue, repo, row)
+        except (OSError, ValueError, KeyError, TypeError):
+            # Optional closure evidence must never erase the original failure.
+            resolution = None
+            row["resolution_unverified"] = True
+        if resolution:
+            row["resolution"] = resolution
+            row["historical_alerts"] = alerts.copy()
+            alerts.clear()
     return row
+
+
+def merged_resolution(current, issue, repo, row):
+    """Only the latest actual closing event counts. A linked PR alone is insufficient."""
+    reviews = [e for e in row["events"] if e["kind"] == "review" and e["approved"] is False]
+    if (not current or not issue.get("node_id") or current["id"] != issue["node_id"]
+            or current["number"] != row["issue"] or current["state"] != "CLOSED"
+            or current["stateReason"] != "COMPLETED" or current["closedAt"] != issue["closed_at"]
+            or len(reviews) != 1):
+        return None
+    events = current["timelineItems"]["nodes"]
+    if len(events) != 1 or events[0]["createdAt"] != current["closedAt"]:
+        return None
+    pr = events[0]["closer"]
+    if (not pr or pr["__typename"] != "PullRequest" or not pr["mergedAt"]
+            or pr["repository"]["nameWithOwner"].lower() != repo.lower()
+            or pr["baseRefName"] != pr["repository"]["defaultBranchRef"]["name"]
+            or not row["claimed"] <= reviews[0]["time"] < epoch(pr["mergedAt"]) <= epoch(current["closedAt"])):
+        return None
+    return dict(reason="closed_by_later_merge", pr=number(pr["number"]),
+                merged=epoch(pr["mergedAt"]), closed=epoch(current["closedAt"]))
 
 
 def approval_runs(get, pr):
@@ -527,6 +560,27 @@ def reader(repo, token):
         with opener.open(request, timeout=20) as response:
             return json.load(response)
 
+    def closure(n):
+        owner, name = repo.split("/")
+        query = """query($owner:String!,$name:String!,$number:Int!){
+          repository(owner:$owner,name:$name){issue(number:$number){
+            id number state stateReason closedAt
+            timelineItems(last:1,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{
+              createdAt closer{__typename ... on PullRequest{
+                number mergedAt baseRefName repository{nameWithOwner defaultBranchRef{name}}
+              }}
+            }}}
+          }}
+        }"""
+        data = dict(query=query, variables=dict(owner=owner, name=name, number=number(n)))
+        request = Request("https://api.github.com/graphql", data=json.dumps(data).encode(),
+                          headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        with opener.open(request, timeout=20) as response:
+            result = json.load(response)
+        require(not result.get("errors"))
+        return result["data"]["repository"]["issue"]
+
+    get.closure = closure
     return get
 
 
