@@ -210,7 +210,14 @@ class Collect(unittest.TestCase):
         self.assertIn("python3 -m product.github_apps.owner_integrate", finish)
         self.assertEqual(finish.count("persist-credentials: false"), 1)
         self.assertIn("repository: 8iops/agent-gitops", finish)
-        for value in ("issues: write", "actions: write", "secrets.", "download-artifact",
+        gate, follow = finish.split("  follow-up:\n")
+        self.assertNotIn("actions: write", gate)
+        self.assertIn("if: needs.integrate.outputs.merged == 'true'", follow)
+        self.assertNotIn("uses:", follow)
+        self.assertEqual([line.strip() for line in follow.splitlines() if "run:" in line], [
+            'run: gh workflow run owner-finalize.yml --repo "$GITHUB_REPOSITORY" --ref main',
+            'run: gh workflow run owner-benchmark.yml --repo "$GITHUB_REPOSITORY" --ref main'])
+        for value in ("issues: write", "secrets.", "download-artifact",
                       "pull_request_target", "ref: ${{ github.event", "scripts/", "tests/"):
             self.assertNotIn(value, finish)
         self.assertIn("needs: collect", link)

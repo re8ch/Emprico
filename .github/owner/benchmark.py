@@ -99,7 +99,7 @@ def multi_event(kind, obj, claim):
     if kind == "solution":
         solution = obj["solution"]
         plan, changes = solution["plan"], solution["changes"]
-        require(isinstance(plan, list) and plan and isinstance(changes, list) and changes)
+        require(isinstance(plan, list) and plan and isinstance(changes, list) and (changes or claim.get("decision") == "deferred"))
         return dict(kind=kind, digest=digest(json.dumps(solution, sort_keys=True)),
                     tokens=token_count(solution["tokens"]), plan=[digest(step) for step in plan],
                     changes=[dict(path=digest(c["path"]), before=digest(c["old"]),
@@ -417,6 +417,14 @@ def report_claim(get, repo, claim, now, tip=None):
             alerts.append("missing_order")
         if any(e["before"] == e["after"] for e in results):
             alerts.append("unchanged_result")
+    if claim.get("decision") == "deferred":
+        require(multi and state == "unconfirmed" and not delivered and not alerts)
+        require([event["kind"] for event in events] == ["order", "solution"])
+        decision = events[-1]
+        require(not decision["changes"] and decision["digest"] == claim["consumed"])
+        row.update(status="deferred", outcome="deferred", prs=[], issue_state=issue["state"],
+                   decision_url=f"https://github.com/{repo}/issues/{n}#issuecomment-{decision['comment']}")
+        return row
     if state != "complete" and now - start >= PENDING:
         alerts.append("no_progress_30m")
     if "consumed" in claim:
@@ -541,7 +549,6 @@ def snapshot(get, repo, start, now):
                   until=stamp(cutoff), observed=stamp(now), terminal=now >= cutoff,
                   tasks=[], alerts=[], waiting=[])
     checked_prs = set()
-    claimed = set()
     for ref in pages(get, "/git/matching-refs/heads/8i-claims/"):
         match = re.fullmatch("refs/heads/8i-claims/issue-([1-9][0-9]*)", ref["ref"])
         if not match:
@@ -551,7 +558,6 @@ def snapshot(get, repo, start, now):
         require(commit["message"].startswith(PREFIX))
         claim = json.loads(commit["message"][len(PREFIX):])
         require(number(claim["issue"]) == int(match[1]))
-        claimed.add(claim["issue"])
         if not start <= number(claim["expires"]) - 300 < cutoff:
             continue
         row = report_claim(get, repo, claim, now, tip=commit)
@@ -571,14 +577,6 @@ def snapshot(get, repo, start, now):
                                                   head=pr["head"], reason="ci_approval_required",
                                                   runs=runs))
         report["alerts"].extend(dict(issue=claim["issue"], reason=r) for r in row["alerts"])
-    for issue in pages(get, "/issues", state="open", labels="8i:ready"):
-        if ("pull_request" in issue or issue["number"] in claimed
-                or issue["user"]["login"] != "Woomou" or issue["assignees"]):
-            continue
-        times = [epoch(e["created_at"]) for e in pages(get, f'/issues/{number(issue["number"])}/events')
-                 if e["event"] == "labeled" and e["label"]["name"] == "8i:ready"]
-        if times and start <= max(times) < cutoff and now - max(times) >= PENDING:
-            report["alerts"].append(dict(issue=issue["number"], reason="ready_without_claim_30m"))
     return report
 
 
