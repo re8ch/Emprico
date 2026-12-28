@@ -91,6 +91,60 @@ def acknowledge(api, state, expected):
     raise ValueError("Completion not yet confirmed; keep the working label")
 
 
+def single_defect(item):
+    from product.github_apps.multi_queue import REPAIR
+    text = item["title"] + "\n\n" + (item["body"] or "")
+    return (item.get("sub_issues_summary", {}).get("total") == 0
+            and item["state"] == "open" and not item["assignees"] and not item["locked"]
+            and "pull_request" not in item and not item["labels"]
+            and REPAIR.search(item["title"]) is not None
+            and not re.search(r"(?im)\[[ xX]\]|\b(epic|roadmap|milestone|umbrella|partial|phase|"
+                              r"follow.up|do not close|keep open|out of scope)\b|任务池|暂不关闭|分阶段", text))
+
+
+def link_verified(api, state, pr):
+    """Only propose closure on merge. Never close or merge here."""
+    import owner_peer as peer
+    n = state["issue"]
+    route = q.ROOT + f"/issues/{n}"
+    item = api("GET", route, None)
+    if not pr["draft"] or not single_defect(item):
+        return
+    q.require(state["state"] == "complete" and state["receipt"] == state["handoff"]["digest"]
+              and item["number"] == n and item["html_url"] == state["url"]
+              and str(item["id"]) == state["approval"])
+    comments = list(q.pages(api, f"/issues/{n}/comments"))
+    if any(row["user"]["type"] != "Bot" for row in comments):
+        return
+    order, solution, verdict = peer.read(comments, state)
+    q.require(order and solution and verdict and order["task"] == item["title"] + "\n\n" + item["body"])
+    peer.validate_review(order, solution, verdict)
+    result = dict(order=order, solution=solution, verdict=verdict)
+    q.require(hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest() == state["consumed"])
+    target = q.ROOT + f"/pulls/{pr['number']}"
+    current = api("GET", target, None)
+    check_pr(current, pr["number"], f"8i/repair-{n}", state["handoff"]["head"], state["revision"])
+    q.require(current["draft"] and current["body"] == pr["body"] and current["title"] == pr["title"]
+              and q.head(api, n) == state["oid"] and api("GET", route, None) == item)
+    body = pr["body"] + f"\n\nCloses #{n}"
+    api("PATCH", target, {"body": body})
+    saved = api("GET", target, None)
+    q.require(saved["head"]["sha"] == state["handoff"]["head"] and saved["body"] == body)
+    print("Verified leaf repair linked for merge", n)
+
+
+def link_after_collection(api, event, env):
+    n, branch, head, base = context(api, event, env)
+    state = q.status(api, n)
+    q.require(state and state["state"] == "complete" and state.get("multi") is True
+              and state["revision"] == base and state["handoff"]["head"] == head)
+    pr = delivery(api, state)
+    if not pr:  # Already edited or no longer the exact signed receipt. No write.
+        return
+    check_pr(pr, pr["number"], branch, head, base)
+    link_verified(api, state, pr)
+
+
 def collect(api, event, env):
     n, branch, head, base = context(api, event, env)
     state = q.status(api, n)
@@ -144,6 +198,13 @@ def collect(api, event, env):
     q.require(LABEL not in {x["name"] for x in after["labels"]})
 
 
+
 if __name__ == "__main__":
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
-        collect(github_api(os.environ.pop("GH_TOKEN")), json.load(stream), os.environ)
+        api = github_api(os.environ.pop("GH_TOKEN"))
+        event = json.load(stream)
+        if sys.argv[1:] == ["link"]:
+            link_after_collection(api, event, os.environ)
+        else:
+            q.require(not sys.argv[1:])
+            collect(api, event, os.environ)
