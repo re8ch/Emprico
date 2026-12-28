@@ -13,9 +13,15 @@ query($owner:String!,$repo:String!,$limit:Int!) {
     pullRequests(first:$limit,orderBy:{field:CREATED_AT,direction:DESC}) {
       nodes {
         id number title state createdAt updatedAt mergedAt changedFiles additions deletions url
-        labels(first:50) { nodes { name } }
+        labels(first:50) {
+          nodes { name }
+          pageInfo { hasNextPage endCursor }
+        }
         reviews { totalCount }
-        closingIssuesReferences(first:20) { nodes { url } }
+        closingIssuesReferences(first:20) {
+          nodes { url }
+          pageInfo { hasNextPage endCursor }
+        }
       }
     }
   }
@@ -26,6 +32,38 @@ query($owner:String!,$repo:String!,$limit:Int!) {
 def gh(*args):
     result = subprocess.run(["gh", *args], check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
+
+
+def collect_connection(pull, field, node_field, page_size):
+    query = f"""
+query($id:ID!,$cursor:String!) {{
+  node(id:$id) {{
+    ... on PullRequest {{
+      {field}(first:{page_size},after:$cursor) {{
+        nodes {{ {node_field} }}
+        pageInfo {{ hasNextPage endCursor }}
+      }}
+    }}
+  }}
+}}
+"""
+    page = pull[field]
+    values = [node[node_field] for node in page["nodes"]]
+    seen_cursors = set()
+    while page["pageInfo"]["hasNextPage"]:
+        cursor = page["pageInfo"].get("endCursor")
+        if not cursor or cursor in seen_cursors:
+            raise ValueError(f"PR #{pull['number']} {field} pagination has a missing or repeated cursor")
+        seen_cursors.add(cursor)
+        payload = gh(
+            "api", "graphql",
+            "-f", f"query={query}",
+            "-f", f"id={pull['id']}",
+            "-f", f"cursor={cursor}",
+        )
+        page = payload["data"]["node"][field]
+        values.extend(node[node_field] for node in page["nodes"])
+    return sorted(values)
 
 
 def collect(repository, limit, collected_at):
@@ -64,8 +102,8 @@ def collect(repository, limit, collected_at):
                 "changed_files": pull["changedFiles"],
                 "additions": pull["additions"],
                 "deletions": pull["deletions"],
-                "closing_issues": sorted(node["url"] for node in pull["closingIssuesReferences"]["nodes"]),
-                "labels": sorted(node["name"] for node in pull["labels"]["nodes"]),
+                "closing_issues": collect_connection(pull, "closingIssuesReferences", "url", 20),
+                "labels": collect_connection(pull, "labels", "name", 50),
                 "review_count": pull["reviews"]["totalCount"],
             },
             "license": {

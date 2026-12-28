@@ -12,6 +12,10 @@ def load_jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def connection_page(nodes, cursor=None):
+    return {"nodes": nodes, "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}}
+
+
 class DatasetTest(unittest.TestCase):
     def test_recommendations_are_supported_and_auditable(self):
         path = ROOT / "data" / "recommendations" / "public-gitops-v0.1.jsonl"
@@ -35,7 +39,7 @@ class DatasetTest(unittest.TestCase):
         spec.loader.exec_module(module)
         self.assertIn('"training_eligible": False', (ROOT / "scripts" / "collect_github_prs.py").read_text())
 
-    def test_collector_preserves_github_node_ids(self):
+    def collector_fixture(self, **connections):
         spec = importlib.util.spec_from_file_location("collector", ROOT / "scripts" / "collect_github_prs.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -52,9 +56,10 @@ class DatasetTest(unittest.TestCase):
             "additions": 2,
             "deletions": 0,
             "url": "https://github.com/example/project/pull/7",
-            "labels": {"nodes": []},
+            "labels": connection_page([{"name": "bug"}]),
             "reviews": {"totalCount": 0},
-            "closingIssuesReferences": {"nodes": []},
+            "closingIssuesReferences": connection_page([{"url": "https://github.com/example/project/issues/1"}]),
+            **connections,
         }
         payload = {
             "data": {
@@ -64,9 +69,16 @@ class DatasetTest(unittest.TestCase):
                 }
             }
         }
+        return module, timestamp, payload
+
+    def test_collector_preserves_github_node_ids(self):
+        module, timestamp, payload = self.collector_fixture()
         with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
             (record,) = module.collect("example/project", 1, timestamp)
 
+        self.assertEqual(gh.call_count, 2)
+        self.assertEqual(record["pull_request"]["labels"], ["bug"])
+        self.assertEqual(record["pull_request"]["closing_issues"], ["https://github.com/example/project/issues/1"])
         graphql_args = gh.call_args.args
         self.assertEqual(graphql_args[:2], ("api", "graphql"))
         query = next(arg.removeprefix("query=") for arg in graphql_args if arg.startswith("query="))
@@ -85,6 +97,61 @@ class DatasetTest(unittest.TestCase):
                 legacy_fields = current_fields - {id_field}
                 self.assertLessEqual(set(section_schema["required"]), legacy_fields)
                 self.assertLessEqual(current_fields, set(section_schema["properties"]))
+
+    def test_collector_paginates_nested_connections_independently(self):
+        issue_urls = [f"https://github.com/example/project/issues/{number}" for number in range(1, 22)]
+        label_names = [f"label-{number:02d}" for number in range(52)]
+        module, timestamp, payload = self.collector_fixture(
+            closingIssuesReferences=connection_page([{"url": url} for url in issue_urls[1:]], "issues-1"),
+            labels=connection_page([{"name": name} for name in label_names[2:]], "labels-1"),
+        )
+        followups = {
+            "issues-1": ("closingIssuesReferences", connection_page([{"url": issue_urls[0]}])),
+            "labels-1": ("labels", connection_page([{"name": label_names[1]}], "labels-2")),
+            "labels-2": ("labels", connection_page([{"name": label_names[0]}])),
+        }
+        page_info = "pageInfo { hasNextPage endCursor }"
+
+        def fake_gh(*args):
+            if args == ("api", "repos/example/project"):
+                return {"visibility": "public"}
+            self.assertEqual(args[:2], ("api", "graphql"))
+            query = next(arg.removeprefix("query=") for arg in args if arg.startswith("query="))
+            if "limit=1" in args:
+                return payload
+            self.assertIn("id=PR_fixture", args)
+            cursor = next(arg.removeprefix("cursor=") for arg in args if arg.startswith("cursor="))
+            field, page = followups.pop(cursor)
+            self.assertIn(f"{field}(", query)
+            self.assertIn("after:$cursor", query)
+            self.assertIn(page_info, query)
+            return {"data": {"node": {field: page}}}
+
+        with patch.object(module, "gh", side_effect=fake_gh) as gh:
+            (record,) = module.collect("example/project", 1, timestamp)
+
+        self.assertEqual(record["pull_request"]["closing_issues"], sorted(issue_urls))
+        self.assertEqual(record["pull_request"]["labels"], label_names)
+        self.assertEqual(followups, {})
+        self.assertEqual(gh.call_count, 5)
+        initial_query = next(arg for arg in gh.call_args_list[1].args if arg.startswith("query="))
+        self.assertEqual(initial_query.count(page_info), 2)
+
+    def test_collector_rejects_stalled_nested_pagination(self):
+        for field in ("closingIssuesReferences", "labels"):
+            for stall in ("missing", "repeated"):
+                with self.subTest(field=field, stall=stall):
+                    first_page = connection_page([], "stalled")
+                    if stall == "missing":
+                        del first_page["pageInfo"]["endCursor"]
+                    module, timestamp, payload = self.collector_fixture(**{field: first_page})
+                    responses = [{"visibility": "public"}, payload]
+                    if stall == "repeated":
+                        responses.append({"data": {"node": {field: connection_page([], "stalled")}}})
+                    with patch.object(module, "gh", side_effect=responses) as gh:
+                        with self.assertRaisesRegex(ValueError, rf"{field} pagination.*{stall}.*cursor"):
+                            next(module.collect("example/project", 1, timestamp))
+                    self.assertEqual(gh.call_count, len(responses))
 
     def test_jsonl_has_unique_ids(self):
         records = []
