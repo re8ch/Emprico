@@ -69,6 +69,7 @@ query($id:ID!,$cursor:String!) {{
 def collect(repository, limit, collected_at):
     owner, repo = repository.split("/", 1)
     metadata = gh("api", f"repos/{repository}")
+    canonical_repository = metadata.get("full_name", repository)
     license_data = gh("api", f"repos/{repository}/license") if metadata.get("license") else {}
     payload = gh(
         "api", "graphql",
@@ -83,10 +84,10 @@ def collect(repository, limit, collected_at):
         state = "MERGED" if pull["mergedAt"] else pull["state"]
         yield {
             "schema_version": "0.1.0",
-            "record_id": f"github:{repository}#pr-{pull['number']}",
+            "record_id": f"github:{canonical_repository}#pr-{pull['number']}",
             "source": {
                 "provider": "github",
-                "repository": repository,
+                "repository": canonical_repository,
                 "repository_node_id": repository_data["id"],
                 "visibility": metadata["visibility"].upper(),
                 "url": pull["url"],
