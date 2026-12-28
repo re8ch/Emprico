@@ -2,6 +2,7 @@ import importlib.util
 import json
 import pathlib
 import unittest
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).parents[1]
@@ -33,6 +34,57 @@ class DatasetTest(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.assertIn('"training_eligible": False', (ROOT / "scripts" / "collect_github_prs.py").read_text())
+
+    def test_collector_preserves_github_node_ids(self):
+        spec = importlib.util.spec_from_file_location("collector", ROOT / "scripts" / "collect_github_prs.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        timestamp = "2026-11-17T12:00:00Z"
+        pull = {
+            "id": "PR_fixture",
+            "number": 7,
+            "title": "Fixture pull request",
+            "state": "OPEN",
+            "createdAt": timestamp,
+            "updatedAt": timestamp,
+            "mergedAt": None,
+            "changedFiles": 1,
+            "additions": 2,
+            "deletions": 0,
+            "url": "https://github.com/example/project/pull/7",
+            "labels": {"nodes": []},
+            "reviews": {"totalCount": 0},
+            "closingIssuesReferences": {"nodes": []},
+        }
+        payload = {
+            "data": {
+                "repository": {
+                    "id": "R_fixture",
+                    "pullRequests": {"nodes": [pull]},
+                }
+            }
+        }
+        with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
+            (record,) = module.collect("example/project", 1, timestamp)
+
+        graphql_args = gh.call_args.args
+        self.assertEqual(graphql_args[:2], ("api", "graphql"))
+        query = next(arg.removeprefix("query=") for arg in graphql_args if arg.startswith("query="))
+        self.assertRegex(query, r"\brepository\s*\([^)]*\)\s*\{\s*id\b")
+        self.assertRegex(query, r"\bpullRequests\s*\([^)]*\)\s*\{\s*nodes\s*\{\s*id\b")
+        self.assertEqual(record["record_id"], "github:example/project#pr-7")
+        self.assertEqual(record["source"]["repository_node_id"], "R_fixture")
+        self.assertEqual(record["pull_request"]["node_id"], "PR_fixture")
+
+        schema = json.loads((ROOT / "schemas" / "pr-record.schema.json").read_text())
+        for section, id_field in (("source", "repository_node_id"), ("pull_request", "node_id")):
+            with self.subTest(section=section):
+                section_schema = schema["properties"][section]
+                self.assertEqual(section_schema["properties"][id_field], {"type": "string", "minLength": 1})
+                current_fields = set(record[section])
+                legacy_fields = current_fields - {id_field}
+                self.assertLessEqual(set(section_schema["required"]), legacy_fields)
+                self.assertLessEqual(current_fields, set(section_schema["properties"]))
 
     def test_jsonl_has_unique_ids(self):
         records = []

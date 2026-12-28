@@ -9,9 +9,10 @@ import sys
 QUERY = r"""
 query($owner:String!,$repo:String!,$limit:Int!) {
   repository(owner:$owner,name:$repo) {
+    id
     pullRequests(first:$limit,orderBy:{field:CREATED_AT,direction:DESC}) {
       nodes {
-        number title state createdAt updatedAt mergedAt changedFiles additions deletions url
+        id number title state createdAt updatedAt mergedAt changedFiles additions deletions url
         labels(first:50) { nodes { name } }
         reviews { totalCount }
         closingIssuesReferences(first:20) { nodes { url } }
@@ -38,7 +39,8 @@ def collect(repository, limit, collected_at):
         "-f", f"repo={repo}",
         "-F", f"limit={limit}",
     )
-    pulls = payload["data"]["repository"]["pullRequests"]["nodes"]
+    repository_data = payload["data"]["repository"]
+    pulls = repository_data["pullRequests"]["nodes"]
     for pull in sorted(pulls, key=lambda item: item["number"]):
         state = "MERGED" if pull["mergedAt"] else pull["state"]
         yield {
@@ -47,11 +49,13 @@ def collect(repository, limit, collected_at):
             "source": {
                 "provider": "github",
                 "repository": repository,
+                "repository_node_id": repository_data["id"],
                 "visibility": metadata["visibility"].upper(),
                 "url": pull["url"],
             },
             "pull_request": {
                 "number": pull["number"],
+                "node_id": pull["id"],
                 "title": pull["title"],
                 "state": state,
                 "created_at": pull["createdAt"],

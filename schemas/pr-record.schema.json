@@ -11,6 +11,7 @@
       "properties": {
         "provider": {"const": "github"},
         "repository": {"type": "string"},
+        "repository_node_id": {"type": "string", "minLength": 1},
         "visibility": {"enum": ["PUBLIC", "PRIVATE", "INTERNAL"]},
         "url": {"type": "string", "format": "uri"}
       },
@@ -21,6 +22,7 @@
       "required": ["number", "title", "state", "created_at", "changed_files", "additions", "deletions", "closing_issues"],
       "properties": {
         "number": {"type": "integer", "minimum": 1},
+        "node_id": {"type": "string", "minLength": 1},
         "title": {"type": "string"},
         "state": {"enum": ["OPEN", "CLOSED", "MERGED"]},
         "created_at": {"type": "string", "format": "date-time"},
