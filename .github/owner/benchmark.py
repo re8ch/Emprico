@@ -461,6 +461,21 @@ def report_claim(get, repo, claim, now, tip=None):
                 require(row["seconds_to_pr"] >= 0)
                 row["attempt_seconds_to_pr"] = row["seconds_to_pr"]
                 row["seconds_to_pr"] += row["seconds_to_retry"]
+    if 'hold' in claim:
+        hold = claim['hold']
+        reviews = [e for e in events if e['kind'] == 'review' and e['approved'] is False]
+        require(state == 'unconfirmed' and claim.get('round') == 2 and not prs
+                and 'consumed' not in claim and hold['reason'] == 'revision_rejected'
+                and hold['category'] == 'changes_requested'
+                and len(reviews) == 1 and reviews[0]['comment'] == hold['review']
+                and reviews[0]['notes'] == hold['notes'] and 'review_rejected' in alerts)
+        names = {x['name'] for x in current['labels']}
+        if 'agent:blocked' in names and 'agent:working' not in names:
+            row.update(status='blocked', outcome='revision_rejected', reason=hold['category'],
+                       review_url=f"https://github.com/{repo}/issues/{n}#issuecomment-{hold['review']}")
+            alerts.remove('review_rejected')
+        else:
+            alerts.append('incomplete_hold')
     if len(prs) > 1:
         alerts.append("duplicate_pr")
     if (alerts == ["review_rejected"] and not prs and issue.get("state") == "closed"
@@ -542,6 +557,9 @@ def snapshot(get, repo, start, now):
         row = report_claim(get, repo, claim, now, tip=commit)
         row["claim_commit"] = oid
         report["tasks"].append(row)
+        if row["status"] == "blocked":
+            report["waiting"].append(dict(issue=row["issue"], reason=row["reason"],
+                                          review_url=row["review_url"]))
         if row["status"] == "complete":
             for pr in row["prs"]:
                 if pr["closed"] or pr["merged"] or pr["number"] in checked_prs:
@@ -628,6 +646,9 @@ def main():
         json.dump(report, file, sort_keys=True)
     print("Claims:", len(report["tasks"]), "alerts:", len(report["alerts"]))
     for wait in report["waiting"]:
+        if 'review_url' in wait:
+            print(f'::notice::Issue #{wait["issue"]} blocked: {wait["reason"]} {wait["review_url"]}')
+            continue
         print(f'::notice::PR #{wait["pr"]} awaiting Actions approval ({len(wait["runs"])} runs)')
     for alert in report["alerts"]:
         print(f'::error::Issue #{alert["issue"]} {alert["reason"]}')

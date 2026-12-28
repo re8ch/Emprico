@@ -18,6 +18,11 @@ jobs:
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
         (github.event.workflow_run.path == '.github/workflows/owner-collect.yml' ||
+         (github.event.workflow_run.event == 'dynamic' &&
+          github.event.workflow_run.head_repository.id == github.event.repository.id &&
+          github.event.workflow_run.path == 'dynamic/github-code-scanning/codeql' &&
+          startsWith(github.event.workflow_run.head_branch, 'refs/pull/') &&
+          endsWith(github.event.workflow_run.head_branch, '/head')) ||
          (github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.head_repository.id == github.event.repository.id &&
           startsWith(github.event.workflow_run.head_branch, '8i/repair-')))))

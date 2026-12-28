@@ -1,0 +1,53 @@
+name: Retire rejected worker claims
+on:
+  workflow_run:
+    workflows: ["R640 owner dispatch"]
+    types: [completed]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  retire:
+    if: >-
+      github.repository_id == '1461281689' && github.repository == 're8ch/Emprico' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.head_repository.id == 1461281689 &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.path == '.github/workflows/owner-dispatch.yml' &&
+        github.event.workflow_run.conclusion == 'success'))
+    concurrency:
+      group: 8i-product-coordinator
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/owner/review_hold.py
+            /.github/owner/test_review_hold.py
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: 8iops/agent-gitops
+          ref: 7f174a32b4e97987627cd53772dab68a0902c304
+          path: .owner-control
+          persist-credentials: false
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - name: Check stale claims, slot takeover and restart recovery
+        env:
+          OWNER_PRODUCT: '1'
+        run: python3 -IB -m unittest discover .github/owner
+      - name: Retire verified second rejections without replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_PRODUCT: '1'
+        run: python3 -IB .github/owner/review_hold.py
