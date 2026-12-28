@@ -88,14 +88,16 @@ def collect(repository, limit, collected_at):
         raise ValueError(timestamp_error)
 
     leap_second = collected_at[17:19] == "60"
-    parsed_text = collected_at.upper()
+    # Older fromisoformat versions require a numeric UTC offset and restrict fractional precision.
+    # The regex already validates the fraction, which is irrelevant to the UTC minute check.
+    parsed_text = re.sub(r"\.[0-9]+", "", collected_at.upper()).replace("Z", "+00:00")
     if leap_second:
         # Parse the preceding second to locate the leap second's UTC minute.
         parsed_text = parsed_text[:17] + "59" + parsed_text[19:]
     try:
         timestamp = datetime.datetime.fromisoformat(parsed_text)
         if leap_second:
-            utc = timestamp.astimezone(datetime.UTC)
+            utc = timestamp.astimezone(datetime.timezone.utc)
     except (ValueError, OverflowError) as error:
         raise ValueError(timestamp_error) from error
     if leap_second and ((utc.hour, utc.minute) != (23, 59) or utc.date().isoformat() not in LEAP_SECOND_DATES):
@@ -158,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True, help="owner/repository")
     parser.add_argument("--limit", type=int, default=20, choices=range(1, 101), metavar="1..100")
-    parser.add_argument("--collected-at", default=datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z"))
+    parser.add_argument("--collected-at", default=datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"))
     args = parser.parse_args()
     for record in collect(args.repo, args.limit, args.collected_at):
         print(json.dumps(record, sort_keys=True, separators=(",", ":")))
