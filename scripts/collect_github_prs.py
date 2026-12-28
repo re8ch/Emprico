@@ -75,7 +75,7 @@ query($id:ID!,$cursor:String!) {{
         )
         page = payload["data"]["node"][field]
         values.extend(node[node_field] for node in page["nodes"])
-    return sorted(values)
+    return sorted(set(values))
 
 
 def collect(repository, limit, collected_at):

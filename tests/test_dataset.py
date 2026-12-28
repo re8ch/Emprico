@@ -190,6 +190,34 @@ class DatasetTest(unittest.TestCase):
         initial_query = next(arg for arg in gh.call_args_list[1].args if arg.startswith("query="))
         self.assertEqual(initial_query.count(page_info), 2)
 
+    def test_collector_deduplicates_overlapping_pages_per_pull_request(self):
+        issue_url = "https://github.com/example/project/issues"
+        cases = (
+            ("labels", "name", "labels", ("Bug", "bug", "owner")),
+            ("closingIssuesReferences", "url", "closing_issues", (f"{issue_url}/1", f"{issue_url}/2", f"{issue_url}/3")),
+        )
+        for field, node_field, record_field, expected in cases:
+            with self.subTest(field=field):
+                first, shared, last = expected
+                module, timestamp, payload = self.collector_fixture(**{
+                    field: connection_page([{node_field: shared}, {node_field: first}], "page-2"),
+                })
+                pulls = payload["data"]["repository"]["pullRequests"]["nodes"]
+                pulls.append({
+                    **pulls[0],
+                    "id": "PR_second",
+                    "number": 8,
+                    "url": "https://github.com/example/project/pull/8",
+                    field: connection_page([{node_field: shared}]),
+                })
+                next_page = connection_page([{node_field: last}, {node_field: shared}])
+                responses = [{"visibility": "public"}, payload, {"data": {"node": {field: next_page}}}]
+                with patch.object(module, "gh", side_effect=responses):
+                    first_record, second_record = module.collect("example/project", 2, timestamp)
+
+                self.assertEqual(first_record["pull_request"][record_field], list(expected))
+                self.assertEqual(second_record["pull_request"][record_field], [shared])
+
     def test_collector_rejects_stalled_nested_pagination(self):
         for field in ("closingIssuesReferences", "labels"):
             for stall in ("missing", "repeated"):
