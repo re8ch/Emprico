@@ -1,0 +1,52 @@
+{
+  "number": 8,
+  "id": "I_kwDOVxljmc8AAAABgD9dlg",
+  "createdAt": "2026-11-17T14:19:40Z",
+  "state": "CLOSED",
+  "stateReason": "COMPLETED",
+  "timelineItems": {
+    "pageInfo": {
+      "hasNextPage": false
+    },
+    "nodes": [
+      {
+        "__typename": "ClosedEvent",
+        "id": "CE_lADOVxljmc8AAAABgD9dls8AAAAIen8WDA",
+        "createdAt": "2026-11-17T14:22:47Z",
+        "closer": {
+          "__typename": "PullRequest",
+          "id": "PR_kwDOVxljmc8AAAABP2XQ_A"
+        }
+      }
+    ]
+  },
+  "closedByPullRequestsReferences": {
+    "totalCount": 1,
+    "nodes": [
+      {
+        "id": "PR_kwDOVxljmc8AAAABP2XQ_A",
+        "number": 10,
+        "state": "MERGED",
+        "createdAt": "2026-11-17T14:21:26Z",
+        "mergedAt": "2026-11-17T14:22:43Z",
+        "repository": {
+          "nameWithOwner": "re8ch/Emprico"
+        },
+        "timelineItems": {
+          "pageInfo": {
+            "hasNextPage": false
+          },
+          "nodes": [
+            {
+              "id": "ME_lADOVxljmc8AAAABgD_eK88AAAAIen768A",
+              "createdAt": "2026-11-17T14:22:43Z",
+              "commit": {
+                "oid": "f80d51853dafc49187aef496091bde2bc25aaa73"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
