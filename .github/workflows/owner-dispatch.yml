@@ -23,6 +23,8 @@ jobs:
        github.event_name == 'issues' ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
         ((github.event.comment.user.id == 368899384 && github.actor == 'zenith-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899288 && github.actor == 'aurora-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899326 && github.actor == 'eclipse-of-8i[bot]') ||
          (github.event.comment.user.id == 368899376 && github.actor == 'solaris-of-8i[bot]')) &&
         (startsWith(github.event.comment.body, '8i-interest-v1') ||
          startsWith(github.event.comment.body, '8i-solution-v1') ||
@@ -49,7 +51,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 14eb16c6cc2649cbeb9b11e920bc6c180870d4af
+          ref: a168bef4c152122871936476f8a76b7e4d1153bf
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -150,7 +152,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 14eb16c6cc2649cbeb9b11e920bc6c180870d4af
+          ref: a168bef4c152122871936476f8a76b7e4d1153bf
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -191,7 +193,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 14eb16c6cc2649cbeb9b11e920bc6c180870d4af
+          ref: a168bef4c152122871936476f8a76b7e4d1153bf
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
