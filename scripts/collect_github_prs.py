@@ -106,7 +106,10 @@ def collect(repository, limit, collected_at):
     if leap_second and ((utc.hour, utc.minute) != (23, 59) or utc.date().isoformat() not in LEAP_SECOND_DATES):
         raise ValueError(timestamp_error)
 
-    owner, repo = repository.split("/", 1)
+    repository_parts = repository.split("/") if isinstance(repository, str) else []
+    if len(repository_parts) != 2 or not all(repository_parts):
+        raise ValueError("repository must be a string in owner/repository format")
+    owner, repo = repository_parts
     metadata = gh("api", f"repos/{repository}")
     canonical_repository = metadata.get("full_name", repository)
     license_data = gh("api", f"repos/{repository}/license") if metadata.get("license") else {}
