@@ -1,9 +1,12 @@
+import datetime
 import importlib.util
+import io
 import json
 import pathlib
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -102,6 +105,47 @@ class DatasetTest(unittest.TestCase):
                 with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]):
                     (record,) = module.collect("example/project", 1, timestamp)
                 self.assertEqual(record["provenance"]["collected_at"], timestamp)
+
+    def test_collector_supports_legacy_datetime(self):
+        module, _, payload = self.collector_fixture()
+
+        class LegacyDateTime(datetime.datetime):
+            @classmethod
+            def fromisoformat(cls, value):
+                if value.endswith("Z"):
+                    raise ValueError("legacy fromisoformat requires a numeric UTC offset")
+                # The collector accepts numeric offsets with six characters, including the sign.
+                fraction = value[19:-6]
+                if fraction.startswith(".") and len(fraction[1:]) not in (3, 6):
+                    raise ValueError("legacy fromisoformat requires three or six fractional digits")
+                return super().fromisoformat(value)
+
+        legacy_datetime = SimpleNamespace(datetime=LegacyDateTime, timezone=datetime.timezone)
+        metadata = {"visibility": "public"}
+        with patch.object(module, "datetime", legacy_datetime):
+            for timestamp in (
+                "2026-12-27T00:00:00Z",
+                "2026-12-27t00:00:00.123456789z",
+                "2016-12-31T23:59:60Z",
+                "2017-01-01T05:29:60.25+05:30",
+            ):
+                with self.subTest(timestamp=timestamp):
+                    with patch.object(module, "gh", side_effect=[metadata, payload]):
+                        (record,) = module.collect("example/project", 1, timestamp)
+                    self.assertEqual(record["provenance"]["collected_at"], timestamp)
+
+            with self.subTest(entry_point="CLI default"):
+                with patch.object(module, "gh", side_effect=[metadata, payload]), patch.object(
+                    sys, "argv", ["collect_github_prs.py", "--repo", "example/project", "--limit", "1"]
+                ), patch.object(sys, "stdout", new_callable=io.StringIO) as stdout:
+                    module.main()
+                (line,) = stdout.getvalue().splitlines()
+                record = json.loads(line)
+                self.assertEqual(record["record_id"], "github:example/project#pr-7")
+                self.assertRegex(
+                    record["provenance"]["collected_at"],
+                    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z$",
+                )
 
     def test_cli_rejects_invalid_timestamp_without_fetching(self):
         result = subprocess.run(
