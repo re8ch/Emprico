@@ -98,6 +98,17 @@ class DatasetTest(unittest.TestCase):
                 self.assertLessEqual(set(section_schema["required"]), legacy_fields)
                 self.assertLessEqual(current_fields, set(section_schema["properties"]))
 
+    def test_collector_uses_canonical_repository_name(self):
+        module, timestamp, payload = self.collector_fixture()
+        metadata = {"visibility": "public", "full_name": "example/Project"}
+        with patch.object(module, "gh", side_effect=[metadata, payload, metadata, payload]):
+            (canonical_record,) = module.collect("example/Project", 1, timestamp)
+            (alternate_record,) = module.collect("example/project", 1, timestamp)
+
+        self.assertEqual(canonical_record["record_id"], "github:example/Project#pr-7")
+        self.assertEqual(canonical_record["source"]["repository"], "example/Project")
+        self.assertEqual(alternate_record, canonical_record)
+
     def test_collector_paginates_nested_connections_independently(self):
         issue_urls = [f"https://github.com/example/project/issues/{number}" for number in range(1, 22)]
         label_names = [f"label-{number:02d}" for number in range(52)]
