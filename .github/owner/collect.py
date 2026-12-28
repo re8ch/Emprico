@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".owner-control"))
@@ -35,25 +36,63 @@ def check_pr(pr, number, branch, head, base):
                       for k in ("head", "base")))
 
 
-def context(event, env):
-    q.require(env["GITHUB_ACTIONS"] == "true" and env["GITHUB_EVENT_NAME"] == "pull_request_target"
+def context(api, event, env):
+    q.require(env["GITHUB_ACTIONS"] == "true" and env["GITHUB_EVENT_NAME"] == "workflow_run"
               and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"
               and env["GITHUB_REPOSITORY"] == q.REPO == REPOSITORY
               and env["GITHUB_REPOSITORY_ID"] == str(RID) and q.SCOPE == f"re8ch/id-{RID}"
               and env["GITHUB_ACTOR"] == APP and env["GITHUB_ACTOR_ID"] == str(APP_USER)
-              and event["action"] == "opened" and trusted_bot(event["sender"])
+              and event["action"] == "completed" and event["repository"]["full_name"] == REPOSITORY
               and event["repository"]["id"] == RID and event["repository"]["default_branch"] == "main")
-    pr, number = event["pull_request"], event["number"]
-    branch, head, base = pr["head"]["ref"], pr["head"]["sha"], env["GITHUB_SHA"]
+    # A workflow_run payload may have no pull_requests. Bind to the actual
+    # upstream attempt and its signed handoff, never artifacts or PR code.
+    run, base = event["workflow_run"], env["GITHUB_SHA"]
+    run_id, attempt = run["id"], run["run_attempt"]
+    branch, head = run["head_branch"], run["head_sha"]
     match = re.fullmatch(r"8i/repair-([1-9][0-9]{0,9})", branch)
-    q.require(match and type(number) is int and number > 0 and pr["draft"] is True
+    q.require(match and type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
               and re.fullmatch(q.HEX40, head) and re.fullmatch(q.HEX40, base))
-    check_pr(pr, number, branch, head, base)
-    return int(match[1]), number, branch, head, base
+    live = api("GET", q.ROOT + f"/actions/runs/{run_id}", None)
+    for row in (run, live):
+        q.require(row["id"] == run_id and row["run_attempt"] == attempt
+                  and row["workflow_id"] == 421231381 and row["path"] == ".github/workflows/validate.yml"
+                  and row["event"] == "pull_request" and row["status"] == "completed"
+                  and row["conclusion"] == "success" and trusted_bot(row["actor"])
+                  and row["head_branch"] == branch and row["head_sha"] == head
+                  and row["head_repository"]["id"] == RID
+                  and row["head_repository"]["full_name"] == REPOSITORY)
+    q.require(live["repository"]["id"] == RID and live["repository"]["full_name"] == REPOSITORY
+              and trusted_bot(live["triggering_actor"]))
+    jobs = api("GET", q.ROOT + f"/actions/runs/{run_id}/attempts/{attempt}/jobs", None)
+    q.require(jobs["total_count"] == len(jobs["jobs"]) == 1)
+    job, = jobs["jobs"]
+    q.require(job["name"] == "validate" and job["run_id"] == run_id and job["run_attempt"] == attempt
+              and job["head_sha"] == head and job["conclusion"] == "success")
+    return int(match[1]), branch, head, base
+
+
+def acknowledge(api, state, expected):
+    # A stale ref read may follow a successful fast-forward. Re-read only,
+    # never re-submit a write, and refuse any unrelated claim or handoff.
+    saved = q.advance(api, state, expected)
+    for delay in (0, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        live = q.status(api, state["issue"])
+        if live == state:
+            continue
+        q.require(live and live["oid"] != state["oid"] and live["transition"] != state["transition"]
+                  and live == dict(expected, oid=live["oid"], transition=live["transition"])
+                  and (saved is None or live == saved))
+        commit = api("GET", q.ROOT + "/git/commits/" + live["oid"], None)
+        q.require([p["sha"] for p in commit["parents"]] == [state["oid"]]
+                  and commit["tree"]["sha"] == api("GET", q.ROOT + "/git/commits/" + state["oid"], None)["tree"]["sha"])
+        return live
+    raise ValueError("Completion not yet confirmed; keep the working label")
 
 
 def collect(api, event, env):
-    n, number, branch, head, base = context(event, env)
+    n, branch, head, base = context(api, event, env)
     state = q.status(api, n)
     q.require(state and state["state"] in ("unconfirmed", "complete") and state.get("multi") is True
               and state["revision"] == base and state["handoff"]["head"] == head
@@ -65,6 +104,11 @@ def collect(api, event, env):
     expected = dict(state, state="complete", receipt=digest)
     pr = delivery(api, expected)
     q.require(pr)
+    number = pr["number"]
+    q.require(type(number) is int and number > 0)
+    links = event["workflow_run"].get("pull_requests", [])
+    q.require(links == [] or (len(links) == 1 and links[0]["number"] == number
+                             and links[0]["head"]["sha"] == head and links[0]["base"]["ref"] == "main"))
     check_pr(pr, number, branch, head, base)
     route = f"/issues/{n}"
 
@@ -89,10 +133,7 @@ def collect(api, event, env):
     if not owned(state["oid"]):
         return
     if state["state"] == "unconfirmed":
-        saved = q.advance(api, state, expected)
-        if not saved:  # Another trusted collector won the claim CAS.
-            return
-        state = saved
+        state = acknowledge(api, state, expected)
     live = delivery(api, state)
     q.require(live)
     check_pr(live, number, branch, head, base)

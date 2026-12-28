@@ -1,8 +1,8 @@
 name: Collect trusted delivery receipt
 on:
-  pull_request_target:
-    types: [opened]
-    branches: [main]
+  workflow_run:
+    workflows: ["Validate"]
+    types: [completed]
 permissions: {}
 jobs:
   collect:
@@ -12,31 +12,32 @@ jobs:
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.actor_id == '354557845' &&
       github.actor == 're8ch-enterprise-delivery[bot]' &&
-      github.event.sender.id == 354557845 &&
-      github.event.pull_request.user.id == 354557845 &&
-      github.event.pull_request.user.login == 're8ch-enterprise-delivery[bot]' &&
-      github.event.pull_request.head.repo.id == 1461281689 &&
-      github.event.pull_request.base.repo.id == 1461281689 &&
-      github.event.pull_request.base.ref == 'main' &&
-      startsWith(github.event.pull_request.head.ref, '8i/repair-')
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.workflow_id == 421231381 &&
+      github.event.workflow_run.path == '.github/workflows/validate.yml' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.id == 354557845 &&
+      github.event.workflow_run.head_repository.id == 1461281689 &&
+      startsWith(github.event.workflow_run.head_branch, '8i/repair-')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: write
       issues: write
       pull-requests: read
     concurrency:
-      group: collect-receipt-${{ github.event.number }}
+      group: collect-receipt-${{ github.event.workflow_run.id }}
       cancel-in-progress: false
     steps:
-      # pull_request_target's github.sha is the trusted default branch. Never use PR code.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      # workflow_run's github.sha is the trusted default branch. Never use PR code.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /.github/owner/collect.py
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
           ref: e3aeb454e77965f03e1142f6604797434a379ac8

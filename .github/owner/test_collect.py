@@ -23,7 +23,7 @@ class Collect(unittest.TestCase):
         self.repo = dict(id=c.RID, full_name=c.REPOSITORY, default_branch="main")
         app = dict(id=c.APP_USER, login=c.APP, type="Bot")
         bot = dict(id=c.ACTIONS_USER, login=c.BOT, type="Bot")
-        self.env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="pull_request_target",
+        self.env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_run",
                         GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
                         GITHUB_REPOSITORY=c.REPOSITORY, GITHUB_REPOSITORY_ID=str(c.RID),
                         GITHUB_ACTOR=c.APP, GITHUB_ACTOR_ID=str(c.APP_USER), GITHUB_SHA=BASE)
@@ -37,8 +37,12 @@ class Collect(unittest.TestCase):
                        head=dict(repo=self.repo, ref="8i/repair-7", sha=HEAD),
                        title="8i solaris repair for #7",
                        body=f"Refs #7\n\nWorker: solaris\n\nBase: `{BASE}`\n\nPatch SHA256: `{DIGEST}`\n\nReceipt: 33/1")
-        self.event = copy.deepcopy(dict(action="opened", sender=dict(app), number=8,
-                                        repository=self.repo, pull_request=self.pr))
+        self.run = dict(id=20, run_attempt=1, head_branch="8i/repair-7", head_sha=HEAD,
+                        workflow_id=421231381, path=".github/workflows/validate.yml", status="completed",
+                        conclusion="success", actor=dict(app), triggering_actor=dict(app), event="pull_request",
+                        head_repository=self.repo, repository=self.repo, pull_requests=[])
+        self.job = dict(name="validate", run_id=20, run_attempt=1, head_sha=HEAD, conclusion="success")
+        self.event = copy.deepcopy(dict(action="completed", repository=self.repo, workflow_run=self.run))
         self.issue = dict(number=7, id=101, html_url=self.state["url"], state="open", locked=False,
                           assignees=[], title="Title", body="Body", labels=[dict(name=c.LABEL)])
         self.label = dict(event="labeled", label=dict(name=c.LABEL), actor=bot,
@@ -53,8 +57,15 @@ class Collect(unittest.TestCase):
         if method == "GET":
             if route == "/git/ref/heads/8i-claims/issue-7":
                 return dict(ref="refs/heads/8i-claims/issue-7", object=dict(type="commit", sha=self.pointer))
-            if route == "/git/commits/" + self.pointer:
-                return dict(sha=self.pointer, tree=dict(sha=BASE), message=q.PREFIX+json.dumps(self.state))
+            if route == "/actions/runs/20":
+                return self.run
+            if route == "/actions/runs/20/attempts/1/jobs":
+                return dict(total_count=1, jobs=[self.job])
+            if route == "/git/commits/" + NEXT:
+                return dict(sha=NEXT, tree=dict(sha=BASE), message=q.PREFIX+json.dumps(self.saved),
+                            parents=[dict(sha=OID)])
+            if route == "/git/commits/" + OID:
+                return dict(sha=OID, tree=dict(sha=BASE), message=q.PREFIX+json.dumps(self.state))
             return {"/pulls":[self.pr], "/commits/"+HEAD:self.commit,
                     "/issues/7":self.issue, "/issues/7/events":[self.label]}[route]
         self.writes.append((method,route))
@@ -91,15 +102,28 @@ class Collect(unittest.TestCase):
         for change in [
             lambda:self.env.update(GITHUB_REF_PROTECTED="false"),
             lambda:self.env.update(GITHUB_ACTOR_ID="12"),
-            lambda:self.event["sender"].update(id=111),
-            lambda:self.event.update(action="reopened"),
-            lambda:self.event["pull_request"]["user"].update(id=42),
-            lambda:self.event["pull_request"].update(performed_via_github_app=dict(id=22)),
-            lambda:self.event["pull_request"]["head"].update(ref="8i/repair-7;echo"),
-            lambda:self.event["pull_request"]["head"].update(repo=dict(id=8, full_name="fork/repo")),
-            lambda:self.event["pull_request"]["base"].update(ref="dev"),
+            lambda:self.env.update(GITHUB_EVENT_NAME="pull_request_target"),
+            lambda:self.event.update(action="requested"),
+            lambda:self.event["workflow_run"]["actor"].update(id=111),
+            lambda:self.event["workflow_run"].update(head_branch="8i/repair-7;echo"),
+            lambda:self.event["workflow_run"].update(head_repository=dict(id=8, full_name="fork/repo")),
+            lambda:self.event["workflow_run"].update(head_sha=OID),
+            lambda:self.run.update(run_attempt=2),
+            lambda:self.run.update(event="push"),
+            lambda:self.run.update(path=".github/workflows/other.yml"),
+            lambda:self.run.update(workflow_id=42),
+            lambda:self.run.update(conclusion="failure"),
+            lambda:self.run["triggering_actor"].update(id=42),
+            lambda:self.job.update(conclusion="skipped"),
+            lambda:self.job.update(run_attempt=2),
+            lambda:self.job.update(name="other"),
+            lambda:self.job.update(head_sha=OID),
+            lambda:self.pr.update(performed_via_github_app=dict(id=22)),
+            lambda:self.pr["head"].update(repo=dict(id=8, full_name="fork/repo")),
+            lambda:self.pr["base"].update(ref="dev"),
             lambda:self.pr.update(state="closed"),
-            lambda:self.pr.update(number=9),
+            lambda:self.pr.update(number=0),
+            lambda:self.event["workflow_run"].update(pull_requests=[dict(number=9)]),
             lambda:self.pr["user"].update(id=1),
             lambda:self.pr.update(body="other"),
             lambda:self.pr["head"].update(sha=OID),
@@ -118,17 +142,67 @@ class Collect(unittest.TestCase):
                 self.run_event()
             self.assertFalse(self.writes)
 
-    def test_lost_race(self):
-        with patch.object(q,"advance",return_value=None):
-            self.run_event()
+    def test_unconfirmed_write_is_not_repeated(self):
+        with patch.object(q, "advance", return_value=None) as advance, patch.object(c.time, "sleep"):
+            with self.assertRaises(ValueError):
+                self.run_event()
+        advance.assert_called_once()
         self.assertFalse(self.writes)
+
+    def test_stale_after_successful_write_is_read_only(self):
+        original = q.status
+        old = original(self.api, 7)
+        advance = q.advance
+
+        def delayed(*args):
+            advance(*args)
+            return None
+
+        with patch.object(q, "advance", side_effect=delayed) as write, patch.object(c.time, "sleep"), \
+             patch.object(q, "status", side_effect=[old, old, old, dict(old, oid=NEXT)]):
+            with self.assertRaises(ValueError):
+                self.run_event()
+            write.assert_called_once()
+        self.assertEqual([m for m,_ in self.writes], ["POST", "PATCH"])
+
+    def test_late_confirmation_releases_label_once(self):
+        real = q.status
+        old = real(self.api, 7)
+        seen = iter([old, old, old])
+        advance = q.advance
+
+        def delayed(*args):
+            advance(*args)
+            return None
+
+        with patch.object(q, "advance", side_effect=delayed) as write, patch.object(c.time, "sleep"), \
+             patch.object(q, "status", side_effect=lambda *args: next(seen, None) or real(*args)):
+            self.run_event()
+            write.assert_called_once()
+        self.assertEqual([m for m,_ in self.writes], ["POST", "PATCH", "DELETE"])
+
+    def test_altered_confirmation_never_releases(self):
+        advance = q.advance
+
+        def altered(*args):
+            advance(*args)
+            self.saved["handoff"]["digest"] = "a"*64
+            return None
+
+        with patch.object(q, "advance", side_effect=altered):
+            with self.assertRaises(ValueError):
+                self.run_event()
+        self.assertEqual([m for m,_ in self.writes], ["POST", "PATCH"])
 
     def test_no_untrusted_checkout(self):
         path = Path(__file__).resolve().parents[1]/"workflows"/"owner-collect.yml"
         workflow = path.read_text()
         self.assertEqual(workflow.count("persist-credentials: false"),2)
         self.assertEqual(workflow.count("ref: ${{ github.sha }}"),1)
-        for value in ("pull_request.head.sha", "pull_request.head.ref }}", "secrets.",
+        self.assertIn('workflows: ["Validate"]', workflow)
+        self.assertIn('github.event.workflow_run.workflow_id == 421231381', workflow)
+        self.assertIn("actions: read", workflow)
+        for value in ("pull_request_target", "download-artifact", "pull_request.head.sha", "pull_request.head.ref }}", "secrets.",
                       "multi_delivery", "owner_dispatch", "workflow_dispatch",
                       "pull-requests: write", "actions: write"):
             self.assertNotIn(value,workflow)

@@ -25,10 +25,10 @@ jobs:
           github.event.workflow_run.workflow_id == 470786936 &&
           github.event.workflow_run.head_branch == 'main') ||
          (github.event.workflow_run.path == '.github/workflows/owner-collect.yml' &&
-          github.event.workflow_run.workflow_id > 0 &&
+          github.event.workflow_run.workflow_id == 470979490 &&
           github.event.workflow_run.actor.id == 354557845 &&
-          github.event.workflow_run.event == 'pull_request_target' &&
-          startsWith(github.event.workflow_run.head_branch, '8i/repair-')) ||
+          github.event.workflow_run.event == 'workflow_run' &&
+          github.event.workflow_run.head_branch == 'main') ||
          (github.event.workflow_run.path == '.github/workflows/validate.yml' &&
           github.event.workflow_run.workflow_id == 421231381 &&
           github.event.workflow_run.event == 'push' &&
