@@ -440,6 +440,17 @@ def report_claim(get, repo, claim, now, tip=None):
                         head=hex_id(pr["head"]["sha"]), draft=bool(pr["draft"]),
                         merged=bool(pr["merged_at"]), closed=bool(pr["closed_at"])))
     row["prs"] = prs
+    current = get(f"/issues/{n}")
+    row["issue_state"] = current.get("state")
+    row["issue_reason"] = current.get("state_reason")
+    row["outcome"] = "pending"
+    if len(prs) == 1 and state == "complete" and delivered:
+        pr = prs[0]
+        if pr["merged"]:
+            row["outcome"] = ("resolved" if row["issue_state"] == "closed" and
+                              row["issue_reason"] == "completed" else "merged_unresolved")
+        else:
+            row["outcome"] = "closed_unmerged" if pr["closed"] else "awaiting_merge"
     if state == "complete":
         row["patch"] = hex_id(claim["receipt"], 64)
         if not delivered or not prs:

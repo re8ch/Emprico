@@ -69,7 +69,7 @@ class History(unittest.TestCase):
         if path == "/issues/7/comments":
             return self.events
         if path == "/issues/7":
-            return dict(body=TASK)
+            return dict(body=TASK, **getattr(self, "current", {}))
         if path == "/pulls":
             return [dict(user=dict(login="solaris-of-8i[bot]", type="Bot", id=368899376), number=11,
                          created_at=b.stamp(START+1950), draft=False,
@@ -98,6 +98,14 @@ class History(unittest.TestCase):
 
         self.assertEqual(b.start_at(get, b.stamp(START - 30)), START)
         self.assertEqual(b.start_at(get, b.stamp(START + 30)), START + 30)
+
+    def test_merged_delivery_requires_actual_resolution(self):
+        self.current = dict(state="open")
+        self.assertEqual(self.row()["outcome"], "merged_unresolved")
+        self.current = dict(state="closed", state_reason="not_planned")
+        self.assertEqual(self.row()["outcome"], "merged_unresolved")
+        self.current["state_reason"] = "completed"
+        self.assertEqual(self.row()["outcome"], "resolved")
 
     def test_history_timing_and_partial_usage(self):
         row = self.row()
