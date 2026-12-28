@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -148,7 +148,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -199,7 +199,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -290,7 +290,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -338,7 +338,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -429,7 +429,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -468,7 +468,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ed5b965ef26b628b3e32daa90f966eff3180b806
+          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
