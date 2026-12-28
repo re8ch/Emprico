@@ -22,7 +22,8 @@ jobs:
        github.event_name == 'push' ||
        (github.event_name == 'issues' && github.event.action != 'labeled') ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
-        github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
+        ((github.event.comment.user.id == 368899384 && github.actor == 'zenith-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899376 && github.actor == 'solaris-of-8i[bot]')) &&
         (startsWith(github.event.comment.body, '8i-solution-v1') ||
          startsWith(github.event.comment.body, '8i-review-v1'))))
     env:
@@ -47,7 +48,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -148,7 +149,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -179,7 +180,8 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'issues' && github.actor == 'Woomou' && github.event.action == 'labeled' && github.event.label.name == '8i:ready') ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
-        github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
+        ((github.event.comment.user.id == 368899384 && github.actor == 'zenith-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899376 && github.actor == 'solaris-of-8i[bot]')) &&
         startsWith(github.event.comment.body, '8i-result-v1')))
     concurrency:
       group: 8i-owner-zenith
@@ -199,7 +201,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -290,7 +292,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -318,7 +320,8 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'issues' && github.actor == 'Woomou' && github.event.action == 'labeled' && github.event.label.name == '8i:ready') ||
        (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
-        github.event.comment.user.id == 368531144 && github.actor == '8i-agent[bot]' &&
+        ((github.event.comment.user.id == 368899384 && github.actor == 'zenith-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899376 && github.actor == 'solaris-of-8i[bot]')) &&
         startsWith(github.event.comment.body, '8i-result-v1')))
     concurrency:
       group: 8i-owner-solaris
@@ -338,7 +341,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -429,7 +432,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -468,7 +471,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: ec3f83eb05fec66d3108fd66e5d2a61ff0e6ec5c
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |

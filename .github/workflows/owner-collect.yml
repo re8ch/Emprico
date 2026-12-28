@@ -10,13 +10,13 @@ jobs:
       github.repository_id == '1461281689' &&
       github.repository == 're8ch/Emprico' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.actor_id == '354557845' &&
-      github.actor == 're8ch-enterprise-delivery[bot]' &&
+      ((github.actor_id == '368899384' && github.actor == 'zenith-of-8i[bot]') ||
+       (github.actor_id == '368899376' && github.actor == 'solaris-of-8i[bot]')) &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.workflow_id == 421231381 &&
       github.event.workflow_run.path == '.github/workflows/validate.yml' &&
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.actor.id == 354557845 &&
+      github.event.workflow_run.actor.id == github.actor_id &&
       github.event.workflow_run.head_repository.id == 1461281689 &&
       startsWith(github.event.workflow_run.head_branch, '8i/repair-')
     runs-on: ubuntu-24.04
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: e3aeb454e77965f03e1142f6604797434a379ac8
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           path: .owner-control
           persist-credentials: false
           sparse-checkout: |
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: e3aeb454e77965f03e1142f6604797434a379ac8
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           path: .owner-control
           persist-credentials: false
           sparse-checkout: |
@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: e3aeb454e77965f03e1142f6604797434a379ac8
+          ref: 2661b184e8bd3f72c9ea641d89ba0a9c96555e9a
           path: .owner-control
           persist-credentials: false
           sparse-checkout: |
