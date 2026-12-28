@@ -6,7 +6,7 @@ collect = runpy.run_path("scripts/collect_github_prs.py")["collect"]
 stamp = "2026-12-27T00:00:00Z"
 pull = dict(id="PR_fixture", number=12, title="fixture", state="OPEN", mergedAt=None, createdAt=stamp,
             updatedAt=stamp, changedFiles=1, additions=2, deletions=1, url="https://github.com/test/sample/pull/12",
-            closingIssuesReferences={"nodes":[]}, labels={"nodes":[]}, reviews={"totalCount":0})
+            closingIssuesReferences={"nodes":[], "pageInfo":{"hasNextPage":False, "endCursor":None}}, labels={"nodes":[], "pageInfo":{"hasNextPage":False, "endCursor":None}}, reviews={"totalCount":0})
 payload = {"data":{"repository":{"id":"R_fixture","pullRequests":{"nodes":[pull]}}}}
 for license_reply, expected in [({"license":None}, None), ({}, None), ({"license":{"spdx_id":"MIT"}}, "MIT"), (None, None)]:
     replies = [{"visibility":"public","license":{"spdx_id":"NOASSERTION"} if license_reply is not None else None}]
