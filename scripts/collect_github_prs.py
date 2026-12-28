@@ -2,8 +2,20 @@
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
+
+
+# Published UTC dates with a positive leap second. Add future dates when announced.
+LEAP_SECOND_DATES = {
+    "1972-06-30", "1972-12-31", "1973-12-31", "1974-12-31", "1975-12-31",
+    "1976-12-31", "1977-12-31", "1978-12-31", "1979-12-31", "1981-06-30",
+    "1982-06-30", "1983-06-30", "1985-06-30", "1987-12-31", "1989-12-31",
+    "1990-12-31", "1992-06-30", "1993-06-30", "1994-06-30", "1995-12-31",
+    "1997-06-30", "1998-12-31", "2005-12-31", "2008-12-31", "2012-06-30",
+    "2015-06-30", "2016-12-31",
+}
 
 
 QUERY = r"""
@@ -67,6 +79,28 @@ query($id:ID!,$cursor:String!) {{
 
 
 def collect(repository, limit, collected_at):
+    timestamp_error = "collected_at must be a valid date-time with an explicit timezone"
+    if not isinstance(collected_at, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?"
+        r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+        collected_at,
+    ):
+        raise ValueError(timestamp_error)
+
+    leap_second = collected_at[17:19] == "60"
+    parsed_text = collected_at.upper()
+    if leap_second:
+        # Parse the preceding second to locate the leap second's UTC minute.
+        parsed_text = parsed_text[:17] + "59" + parsed_text[19:]
+    try:
+        timestamp = datetime.datetime.fromisoformat(parsed_text)
+        if leap_second:
+            utc = timestamp.astimezone(datetime.UTC)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(timestamp_error) from error
+    if leap_second and ((utc.hour, utc.minute) != (23, 59) or utc.date().isoformat() not in LEAP_SECOND_DATES):
+        raise ValueError(timestamp_error)
+
     owner, repo = repository.split("/", 1)
     metadata = gh("api", f"repos/{repository}")
     canonical_repository = metadata.get("full_name", repository)

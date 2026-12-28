@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import pathlib
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -70,6 +72,46 @@ class DatasetTest(unittest.TestCase):
             }
         }
         return module, timestamp, payload
+
+    def test_collector_rejects_invalid_timestamps_before_fetching(self):
+        module, _, payload = self.collector_fixture()
+        for timestamp in (
+            "not-a-date",
+            "2026-12-27",
+            "2026-12-27T00:00:00",
+            "2026-02-30T00:00:00Z",
+            "2026-12-27T00:00:00+00:60",
+            "2016-12-31T23:59:60+01:00",
+            "2017-12-31T23:59:60Z",
+        ):
+            with self.subTest(timestamp=timestamp):
+                with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
+                    with self.assertRaisesRegex(ValueError, "collected_at"):
+                        list(module.collect("example/project", 1, timestamp))
+                gh.assert_not_called()
+
+    def test_collector_preserves_valid_timestamps_verbatim(self):
+        module, _, payload = self.collector_fixture()
+        for timestamp in (
+            "2026-12-27T00:00:00Z",
+            "2026-12-27T05:30:00+05:30",
+            "2016-12-31T23:59:60Z",
+            "2017-01-01T05:29:60.25+05:30",
+        ):
+            with self.subTest(timestamp=timestamp):
+                with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]):
+                    (record,) = module.collect("example/project", 1, timestamp)
+                self.assertEqual(record["provenance"]["collected_at"], timestamp)
+
+    def test_cli_rejects_invalid_timestamp_without_fetching(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/collect_github_prs.py"),
+             "--repo", "example/project", "--limit", "1", "--collected-at", "not-a-date"],
+            env={"PATH": ""}, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("collection failed: collected_at", result.stderr)
 
     def test_collector_preserves_github_node_ids(self):
         module, timestamp, payload = self.collector_fixture()
