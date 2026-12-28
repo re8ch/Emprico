@@ -232,7 +232,7 @@ def previous_attempt(get, claim):
     commit = get("/git/commits/" + oid)
     require(commit.get("sha", oid) == oid and commit["message"].startswith(PREFIX))
     prior = json.loads(commit["message"][len(PREFIX):])
-    require(prior.get("multi") is True and prior.get("round", 1) == 1 and "previous" not in prior
+    require(prior.get("multi") is True and prior.get("round", 1) == 1 and "previous" not in prior and "failover" not in prior
             and number(prior["issue"]) == claim["issue"] and prior["agent"] == claim["agent"]
             and hex_id(prior["fence"], 32) != claim["fence"])
     start = number(prior["expires"]) - 300
@@ -246,7 +246,66 @@ def previous_attempt(get, claim):
     return attempt
 
 
-def report_claim(get, repo, claim, now):
+def timed_out_attempt(get, repo, claim, tip):
+    """Bind one solver timeout to the actual ancestry, not a free-form previous pointer."""
+    require(claim["failover"] == "solver_timeout" and claim.get("multi") is True
+            and claim.get("round", 1) == 1 and "feedback_sha256" not in claim)
+    oid = hex_id(claim["previous"])
+    issue = number(claim["issue"])
+    if tip is None:
+        ref = get(f"/git/ref/heads/8i-claims/issue-{issue}")
+        tip = get("/git/commits/" + hex_id(ref["object"]["sha"]))
+    # Transfer, consumption, handoff, optional reconfirmation and completion.
+    seen = set()
+    tree = hex_id(tip["tree"]["sha"])
+    for _ in range(5):
+        sha = hex_id(tip["sha"])
+        require(sha not in seen and sha != oid and len(tip["parents"]) == 1
+                and tip["tree"]["sha"] == tree and tip["message"].startswith(PREFIX))
+        step = json.loads(tip["message"][len(PREFIX):])
+        require(step.get("multi") is True and step.get("round", 1) == 1
+                and "feedback_sha256" not in step and all(step[k] == claim[k] for k in (
+                    "issue", "agent", "revision", "expires", "url", "project",
+                    "task_sha256", "approval", "fence", "previous", "failover")))
+        seen.add(sha)
+        parent = hex_id(tip["parents"][0]["sha"])
+        tip = get("/git/commits/" + parent)
+        require(tip["sha"] == parent)
+        if parent == oid:
+            require(step["state"] == "unconfirmed" and
+                    not set(step).intersection({"run", "consumed", "consumed_at", "receipt", "handoff"}))
+            break
+    require(parent == oid and tip["message"].startswith(PREFIX)
+            and tip["tree"]["sha"] == tree and len(tip["parents"]) == 1)
+    prior = json.loads(tip["message"][len(PREFIX):])
+    require(prior.get("multi") is True and prior["state"] == "unconfirmed"
+            and prior.get("round", 1) == 1 and prior["agent"] in AGENTS
+            and prior["agent"] != claim["agent"] and hex_id(prior["fence"], 32) != claim["fence"]
+            and not set(prior).intersection({"previous", "failover", "feedback_sha256",
+                                             "run", "consumed", "consumed_at", "receipt", "handoff"})
+            and all(prior[k] == claim[k] for k in ("approval", "url", "issue", "project", "task_sha256"))
+            and prior["url"] == f"https://github.com/{repo}/issues/{issue}"
+            and prior.get("history_sha256") == claim.get("history_sha256"))
+    revision = hex_id(prior["revision"])
+    require(tip["parents"][0]["sha"] == revision)
+    if revision != claim["revision"]:
+        comparison = get("/compare/" + revision + "..." + hex_id(claim["revision"]))
+        files = comparison["files"]
+        require(comparison["status"] == "ahead" and len(files) == 1
+                and files[0]["filename"] == ".github/workflows/owner-dispatch.yml"
+                and files[0]["status"] == "modified" and not files[0].get("previous_filename"))
+    start = number(prior["expires"]) - 300
+    transfer = number(claim["expires"]) - 300
+    require(1500 <= transfer - prior["expires"] < 86400)
+    events = multi_events(get, prior)
+    require(len(events) == 1 and events[0]["kind"] == "order"
+            and start <= events[0]["time"] <= transfer)
+    return dict(round=1, agent=prior["agent"], claim_commit=oid, claimed=start,
+                revision=revision, fence=digest(prior["fence"]), events=events,
+                alerts=[], outcome="solver_timeout", tokens=None, tokens_missing=True)
+
+
+def report_claim(get, repo, claim, now, tip=None):
     n = number(claim["issue"])
     agent = claim["agent"]
     state = claim["state"]
@@ -262,12 +321,26 @@ def report_claim(get, repo, claim, now):
                events=events, alerts=[])
     alerts = row["alerts"]
     multi = claim.get("multi") is True
+    require("failover" not in claim or multi)
+    if "previous" in claim:
+        require(multi and ("failover" in claim or claim.get("round") == 2))
     if multi:
         row["multi"] = True
         delivered = summarize_multi(row)
         row["round"] = claim.get("round", 1)
         require(type(row["round"]) is int and row["round"] in (1, 2))
-        if row["round"] == 2:
+        if "failover" in claim:
+            prior = timed_out_attempt(get, repo, claim, tip)
+            require(not orders or orders[0]["time"] >= start)
+            # Keep the measured subtotal for v1 readers. The first turn has
+            # no usage receipt, so the whole-task total is unknown.
+            if not any("tokens" in event for event in events):
+                row["tokens"] = None
+            row.update(failover="solver_timeout", previous_attempt=prior,
+                       first_agent=prior["agent"], first_claimed=prior["claimed"],
+                       seconds_to_retry=start - prior["claimed"], tokens_missing=True,
+                       total_tokens=None, attempt_tokens=row["tokens"])
+        elif row["round"] == 2:
             prior = previous_attempt(get, claim)
             row["previous_attempt"] = prior
             row["attempt_tokens"] = row["tokens"]
@@ -304,7 +377,14 @@ def report_claim(get, repo, claim, now):
         alerts.remove("no_progress_30m")
     prs = []
     for pr in pages(get, "/pulls", state="all", head=repo.split("/")[0] + f":8i/repair-{n}"):
-        if pr["head"]["repo"]["full_name"] != repo or pr["user"]["login"] != "github-actions[bot]":
+        central = claim.get("handoff")
+        if central:
+            if (pr["user"]["login"] != "re8ch-enterprise-delivery[bot]" or pr["user"]["id"] != 354557845
+                    or pr["head"]["sha"] != central["head"] or pr["head"]["ref"] != f"8i/repair-{n}"):
+                continue
+        elif pr["user"]["login"] != "github-actions[bot]":
+            continue
+        if pr["head"]["repo"]["full_name"] != repo:
             continue
         prs.append(dict(number=number(pr["number"]), created=epoch(pr["created_at"]),
                         head=hex_id(pr["head"]["sha"]), draft=bool(pr["draft"]),
@@ -317,6 +397,7 @@ def report_claim(get, repo, claim, now):
         if prs:
             row["seconds_to_pr"] = min(p["created"] for p in prs) - start
             if "previous_attempt" in row:
+                require(row["seconds_to_pr"] >= 0)
                 row["attempt_seconds_to_pr"] = row["seconds_to_pr"]
                 row["seconds_to_pr"] += row["seconds_to_retry"]
     if len(prs) > 1:
@@ -364,7 +445,7 @@ def snapshot(get, repo, start, now):
         claimed.add(claim["issue"])
         if not start <= number(claim["expires"]) - 300 < cutoff:
             continue
-        row = report_claim(get, repo, claim, now)
+        row = report_claim(get, repo, claim, now, tip=commit)
         row["claim_commit"] = oid
         report["tasks"].append(row)
         if row["status"] == "complete":
@@ -408,9 +489,20 @@ def reader(repo, token):
     return get
 
 
+def verify_collector(get, run):
+    # GitHub assigns the collector ID only after this workflow reaches main.
+    path = ".github/workflows/owner-collect.yml"
+    if run["path"] == path:
+        trusted = get("/actions/workflows/owner-collect.yml")
+        require(trusted["path"] == path and number(trusted["id"]) == number(run["workflow_id"]))
+
+
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     get = reader(repo, os.environ.pop("GH_TOKEN"))
+    if os.getenv("GITHUB_EVENT_NAME") == "workflow_run":
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        verify_collector(get, event["workflow_run"])
     start = start_at(get, os.getenv("OWNER_BENCHMARK_START"))
     report = snapshot(get, repo, start, int(dt.datetime.now(dt.timezone.utc).timestamp()))
     if report is None:
