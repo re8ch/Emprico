@@ -177,6 +177,28 @@ class DatasetTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("collection failed: collected_at", result.stderr)
 
+    def test_collector_rejects_invalid_repository_names_before_fetching(self):
+        module, timestamp, payload = self.collector_fixture()
+        payload["data"]["repository"]["pullRequests"]["nodes"] = []
+        for repository in ("/repo", "owner/", "a/b/c", None, "", "owner"):
+            with self.subTest(repository=repository):
+                with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
+                    with self.assertRaisesRegex(ValueError, "repository.*owner/repository"):
+                        list(module.collect(repository, 1, timestamp))
+                    gh.assert_not_called()
+
+    def test_collector_accepts_mixed_case_repository_name_with_punctuation(self):
+        module, timestamp, payload = self.collector_fixture()
+        metadata = {"visibility": "public", "full_name": "Mixed-Owner/Some.Repo_Name"}
+        with patch.object(module, "gh", side_effect=[metadata, payload]) as gh:
+            (record,) = module.collect("Mixed-Owner/some.Repo_Name", 1, timestamp)
+
+        gh.assert_any_call("api", "repos/Mixed-Owner/some.Repo_Name")
+        self.assertIn("owner=Mixed-Owner", gh.call_args.args)
+        self.assertIn("repo=some.Repo_Name", gh.call_args.args)
+        self.assertEqual(record["source"]["repository"], "Mixed-Owner/Some.Repo_Name")
+        self.assertEqual(record["record_id"], "github:Mixed-Owner/Some.Repo_Name#pr-7")
+
     def test_collector_preserves_github_node_ids(self):
         module, timestamp, payload = self.collector_fixture()
         with patch.object(module, "gh", side_effect=[{"visibility": "public"}, payload]) as gh:
