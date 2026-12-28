@@ -85,3 +85,40 @@ jobs:
           OWNER_PRODUCT: '1'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/owner/collect.py link
+  finish:
+    needs: link
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      issues: read
+      pull-requests: write
+    concurrency:
+      group: finish-receipt-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      # workflow_run's github.sha is the trusted default branch. Never use PR code.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/owner/collect.py
+            /.github/owner/finish.py
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 8iops/agent-gitops
+          ref: e3aeb454e77965f03e1142f6604797434a379ac8
+          path: .owner-control
+          persist-credentials: false
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - name: Recheck the signed collector fix and merge only through normal branch policy
+        env:
+          OWNER_PRODUCT: '1'
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/owner/finish.py
