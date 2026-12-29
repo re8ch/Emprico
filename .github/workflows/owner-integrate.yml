@@ -51,6 +51,41 @@ jobs:
           OWNER_PRODUCT: '1'
         run: python3 -m product.github_apps.owner_integrate
 
+  describe-merged:
+    needs: integrate
+    if: needs.integrate.outputs.merged == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/owner/present.py
+            /.github/owner/test_present.py
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 8iops/agent-gitops
+          ref: afe4ff113093135469ada22b750245731629d90e
+          path: .owner-control
+          persist-credentials: false
+          sparse-checkout: |
+            product/github_apps
+            runtime/agent-town
+      - name: Check exact receipt matching, drift and idempotence
+        run: python3 -IB -m unittest discover -s .github/owner -p test_present.py
+      - name: Describe completed repairs using the reviewed proposal
+        env:
+          OWNER_PRODUCT: '1'
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB .github/owner/present.py
+
   follow-up:
     needs: integrate
     if: needs.integrate.outputs.merged == 'true'
