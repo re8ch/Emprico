@@ -58,3 +58,27 @@ class Projection(unittest.TestCase):
         self.issue["state"] = "OPEN"
         with self.assertRaises(ValueError):
             p.project(self.issue)
+
+    def test_synthetic_mixed_pr_status(self):
+        path = Path(__file__).with_name("synthetic-mixed-pr-status.json")
+        case = json.loads((path.parents[1] / "cases" / path.name).read_text())
+        example = json.loads(path.read_text())
+        self.assertEqual(case["id"], example["case_id"])
+        self.assertTrue(example["synthetic"])
+        self.assertFalse(example["training_eligible"])
+        issue = example["issue"]
+        for _ in range(2):
+            row = p.project(issue)
+            self.assertEqual(row["target"], "status:verifying")
+            self.assertIsNone(row["runtime_verified"])
+            self.assertTrue(all(e["at"] <= example["observed_at"] for e in row["events"]))
+            issue["closedByPullRequestsReferences"]["nodes"].reverse()
+
+        later = example["later_observation"]
+        self.assertLess(example["observed_at"], later["event"]["createdAt"])
+        self.assertLessEqual(later["event"]["createdAt"], later["observed_at"])
+        issue["timelineItems"]["nodes"].append(later["event"])
+        issue.update(state=later["state"], stateReason=later["stateReason"])
+        row = p.project(issue)
+        self.assertEqual(row["target"], "status:done")
+        self.assertIsNone(row["runtime_verified"])
