@@ -25,6 +25,10 @@ jobs:
         ((github.event.comment.user.id == 368899384 && github.actor == 'zenith-of-8i[bot]') ||
          (github.event.comment.user.id == 368899288 && github.actor == 'aurora-of-8i[bot]') ||
          (github.event.comment.user.id == 368899328 && github.actor == 'magnetar-of-8i[bot]') ||
+         (github.event.comment.user.id == 368608246 && github.actor == 'pulsar-of-8i[bot]') ||
+         (github.event.comment.user.id == 368608369 && github.actor == 'redshift-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899334 && github.actor == 'quasar-of-8i[bot]') ||
+         (github.event.comment.user.id == 368899378 && github.actor == 'supernova-of-8i[bot]') ||
          (github.event.comment.user.id == 368899331 && github.actor == 'nebula-of-8i[bot]') ||
          (github.event.comment.user.id == 368899326 && github.actor == 'eclipse-of-8i[bot]') ||
          (github.event.comment.user.id == 368899376 && github.actor == 'solaris-of-8i[bot]')) &&
@@ -56,7 +60,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 5664bcb6ff2120a23395844156e5b1f2d8aad733
+          ref: cb844f6c3a925e23fd6e96322ad307d143ab5a87
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -157,7 +161,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 5664bcb6ff2120a23395844156e5b1f2d8aad733
+          ref: cb844f6c3a925e23fd6e96322ad307d143ab5a87
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |
@@ -198,7 +202,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: 5664bcb6ff2120a23395844156e5b1f2d8aad733
+          ref: cb844f6c3a925e23fd6e96322ad307d143ab5a87
           persist-credentials: false
           path: .owner-control
           sparse-checkout: |

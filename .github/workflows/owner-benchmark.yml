@@ -33,6 +33,10 @@ jobs:
           ((github.event.workflow_run.actor.id == 368899384 && github.event.workflow_run.actor.login == 'zenith-of-8i[bot]') ||
            (github.event.workflow_run.actor.id == 368899288 && github.event.workflow_run.actor.login == 'aurora-of-8i[bot]') ||
            (github.event.workflow_run.actor.id == 368899328 && github.event.workflow_run.actor.login == 'magnetar-of-8i[bot]') ||
+           (github.event.workflow_run.actor.id == 368608246 && github.event.workflow_run.actor.login == 'pulsar-of-8i[bot]') ||
+           (github.event.workflow_run.actor.id == 368608369 && github.event.workflow_run.actor.login == 'redshift-of-8i[bot]') ||
+           (github.event.workflow_run.actor.id == 368899334 && github.event.workflow_run.actor.login == 'quasar-of-8i[bot]') ||
+           (github.event.workflow_run.actor.id == 368899378 && github.event.workflow_run.actor.login == 'supernova-of-8i[bot]') ||
            (github.event.workflow_run.actor.id == 368899331 && github.event.workflow_run.actor.login == 'nebula-of-8i[bot]') ||
            (github.event.workflow_run.actor.id == 368899326 && github.event.workflow_run.actor.login == 'eclipse-of-8i[bot]') ||
            (github.event.workflow_run.actor.id == 368899376 && github.event.workflow_run.actor.login == 'solaris-of-8i[bot]')) &&
