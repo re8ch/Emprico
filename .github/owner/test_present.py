@@ -12,7 +12,7 @@ class Present(unittest.TestCase):
         self.raw = "Refs #76\n\nWorker: zenith\n\nReceipt: 10/1"
         repo = dict(full_name=p.q.REPO)
         self.pr = dict(number=77, title="8i zenith repair for #76", state="closed", merged_at="date",
-                       merge_commit_sha="c"*40, updated_at="now", commits=1, merged=True,
+                       updated_at="now", commits=1, merged=True,
                        head=dict(ref="8i/repair-76", repo=repo, sha="a"*40),
                        base=dict(ref="main", repo=repo), body=self.raw+"\n\nCloses #76",
                        user=dict(type="Bot", id=368899384, login="zenith-of-8i[bot]"))
@@ -56,6 +56,12 @@ class Present(unittest.TestCase):
                         dict(user=dict(type="User", login="human", id=4))]:
             p.present(self.api, dict(self.pr, **changed))
         self.live["body"] += "\nEdited during verification"
+        p.present(self.api, self.pr)
+        self.assertFalse(self.edits)
+
+    def test_changed_merge_timestamp(self):
+        # The broker's GitHub REST version exposes merged_at on both responses.
+        self.live["merged_at"] = "changed"
         p.present(self.api, self.pr)
         self.assertFalse(self.edits)
 
