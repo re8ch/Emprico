@@ -1,0 +1,38 @@
+{
+  "case_id": "synthetic-mixed-pr-status",
+  "synthetic": true,
+  "training_eligible": false,
+  "observed_at": "2026-01-01T10:05:00Z",
+  "issue": {
+    "number": 901, "id": "synthetic-issue", "state": "OPEN", "stateReason": null,
+    "createdAt": "2026-01-01T10:00:00Z",
+    "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+    "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+        {
+          "number": 902, "id": "synthetic-first", "state": "MERGED",
+          "repository": {"nameWithOwner": "re8ch/Emprico"},
+          "createdAt": "2026-01-01T10:01:00Z", "mergedAt": "2026-01-01T10:04:00Z",
+          "timelineItems": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [{"id": "synthetic-merge", "createdAt": "2026-01-01T10:04:00Z",
+                       "commit": {"oid": "1111111111111111111111111111111111111111"}}]
+          }
+        },
+        {
+          "number": 903, "id": "synthetic-second", "state": "OPEN",
+          "repository": {"nameWithOwner": "re8ch/Emprico"},
+          "createdAt": "2026-01-01T10:02:00Z", "mergedAt": null,
+          "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": []}
+        }
+      ]
+    }
+  },
+  "later_observation": {
+    "observed_at": "2026-01-01T10:32:00Z",
+    "event": {"__typename": "ClosedEvent", "id": "synthetic-close",
+              "createdAt": "2026-01-01T10:30:00Z", "closer": null},
+    "state": "CLOSED", "stateReason": "COMPLETED"
+  }
+}
