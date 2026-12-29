@@ -22,7 +22,7 @@ jobs:
             let text = pr.body || ''
             // The receipt writer uses GITHUB_TOKEN, so editing the body need not trigger another run.
             const repair = /^8i\/repair-([1-9][0-9]*)$/.exec(pr.head.ref)
-            const worker = new Map([[368899384, 'zenith'], [368899376, 'solaris'], [368899288, 'aurora'], [368899326, 'eclipse']]).get(pr.user.id)
+            const worker = new Map([[368899384, 'zenith'], [368899376, 'solaris'], [368899288, 'aurora'], [368899326, 'eclipse'], [368899328, 'magnetar'], [368899331, 'nebula']]).get(pr.user.id)
             if (repair && worker && pr.user.login === worker + '-of-8i[bot]' &&
                 text.includes('\nWorker: ' + worker + '\n') && pr.draft &&
                 pr.head.repo?.id === 1461281689 && pr.base.repo.id === 1461281689 &&
