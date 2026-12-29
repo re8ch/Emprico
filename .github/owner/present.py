@@ -55,7 +55,7 @@ def present(api, pr):
     if not (current["merged"] and current["commits"] == 1
             and current["head"]["sha"] == state["handoff"]["head"]
             and identity.worker(current["user"], state["agent"])
-            and all(current[k] == pr[k] for k in ("body", "title", "updated_at", "merge_commit_sha"))):
+            and all(current[k] == pr[k] for k in ("body", "title", "updated_at", "merged_at"))):
         return
     api("PATCH", route, {"body": body})
     saved = api("GET", route, None)
