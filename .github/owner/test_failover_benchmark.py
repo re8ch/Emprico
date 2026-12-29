@@ -82,6 +82,18 @@ class History(unittest.TestCase):
     def row(self):
         return b.snapshot(self.get, REPO, START, START+2500)["tasks"][0]
 
+    def test_readable_receipts_keep_original_digest_and_identity(self):
+        expected = b.multi_events(self.get, self.claim)
+        for row in self.events:
+            marker, raw = row["body"].split("\n", 1)
+            row["body"] = b.coord_message.encode(marker, json.loads(raw))
+        for event in expected:
+            event["sha256"] = b.digest(self.events[event["comment"] - 1]["body"])
+        self.assertEqual(b.multi_events(self.get, self.claim), expected)
+        self.events[-1]["user"] = dict(self.events[-2]["user"])
+        self.events[-2]["updated_at"] = b.stamp(START + 2000)
+        self.assertEqual([e["kind"] for e in b.multi_events(self.get, self.claim)], ["order"])
+
     def test_actor_receipts_are_bound_to_peer_role(self):
         events = b.multi_events(self.get, self.claim)
         self.assertEqual([(e["kind"], e["actor_id"]) for e in events],

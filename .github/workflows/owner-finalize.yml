@@ -31,6 +31,7 @@ jobs:
           sparse-checkout: |
             /.github/owner/finalize.py
             /.github/owner/benchmark.py
+            /.github/owner/coord_message.py
             /.github/owner/owner_identity.py
       - run: python3 -I .github/owner/finalize.py
         env:

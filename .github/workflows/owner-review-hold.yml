@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: 8iops/agent-gitops
-          ref: afe4ff113093135469ada22b750245731629d90e
+          ref: 5664bcb6ff2120a23395844156e5b1f2d8aad733
           path: .owner-control
           persist-credentials: false
           sparse-checkout: |
