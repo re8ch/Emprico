@@ -204,3 +204,18 @@ class History(unittest.TestCase):
             change()
             with self.assertRaises(ValueError):
                 self.row()
+
+
+class Deferred(unittest.TestCase):
+    def test_no_patch_is_not_delivery_or_timeout(self):
+        from unittest.mock import patch
+        solution = dict(plan=["Already delivered."], changes=[], tokens=123)
+        event = b.multi_event("solution", {"solution": solution}, {"decision": "deferred"})
+        claim = dict(issue=1, agent="zenith", state="unconfirmed", approval="1",
+                     fence="a"*32, revision="b"*40, expires=START+300, multi=True,
+                     decision="deferred", consumed=event["digest"])
+        events = [dict(kind="order", time=START), dict(event, time=START+1, comment=123)]
+        with patch.object(b, "collect_events", return_value=events):
+            row = b.report_claim(lambda path: {"state":"open"}, REPO, claim, START+4000)
+        self.assertEqual((row["outcome"], row["tokens"], row["alerts"]), ("deferred", 123, []))
+        self.assertNotIn("Already delivered", json.dumps(row))

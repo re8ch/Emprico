@@ -31,6 +31,8 @@ jobs:
          (github.event.workflow_run.path == '.github/workflows/owner-collect.yml' &&
           github.event.workflow_run.workflow_id == 470979490 &&
           ((github.event.workflow_run.actor.id == 368899384 && github.event.workflow_run.actor.login == 'zenith-of-8i[bot]') ||
+           (github.event.workflow_run.actor.id == 368899288 && github.event.workflow_run.actor.login == 'aurora-of-8i[bot]') ||
+           (github.event.workflow_run.actor.id == 368899326 && github.event.workflow_run.actor.login == 'eclipse-of-8i[bot]') ||
            (github.event.workflow_run.actor.id == 368899376 && github.event.workflow_run.actor.login == 'solaris-of-8i[bot]')) &&
           github.event.workflow_run.event == 'workflow_run' &&
           github.event.workflow_run.head_branch == 'main') ||
