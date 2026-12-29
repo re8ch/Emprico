@@ -51,6 +51,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/owner/benchmark.py
+            .github/owner/coord_message.py
             .github/owner/owner_identity.py
           sparse-checkout-cone-mode: false
       - name: Snapshot trusted task records and detect repeated execution
