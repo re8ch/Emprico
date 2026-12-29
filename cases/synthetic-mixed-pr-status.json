@@ -1,0 +1,13 @@
+{
+  "id": "synthetic-mixed-pr-status",
+  "facts": [
+    "Synthetic fixture only. An open Issue links two pull requests from the same repository.",
+    "At 10:05 UTC one pull request has merged, the other remains open, and no Issue closure has been observed."
+  ],
+  "judgment": "The merge establishes partial integration. The remaining scope and acceptance decision are unresolved.",
+  "rule": "Keep the Issue in verification and ask for acceptance evidence. Mark it done only after an explicit completed closure. Keep runtime verification unknown.",
+  "evidence": [
+    "https://github.com/re8ch/Emprico/blob/main/tests/test_projection.py",
+    "https://github.com/re8ch/Emprico/blob/main/tests/synthetic-mixed-pr-status.json"
+  ]
+}
