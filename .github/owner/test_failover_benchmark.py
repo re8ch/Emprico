@@ -82,6 +82,61 @@ class History(unittest.TestCase):
     def row(self):
         return b.snapshot(self.get, REPO, START, START+2500)["tasks"][0]
 
+    def peer_resume(self, readable=False):
+        self.current = dict(state="open")
+        self.events = []
+        self.old["agent"] = "solaris"
+        self.event(self.old, 4, "8i-multi-v1", dict(revision=OLD, task=TASK))
+        decision = dict(plan=["Missing evidence"], tokens=6, changes=[])
+        self.event(self.old, 100, "8i-solution-v1", dict(solution=decision))
+        self.old.update(decision="deferred", consumed=b.digest(json.dumps(decision, sort_keys=True)))
+        self.event(self.old, 200, "8i-evidence-reply-v1", dict(reviewer="zenith", evidence="Private detail"))
+        peer = self.events[-1]
+        if readable:
+            marker, raw = peer["body"].split("\n", 1)
+            peer["body"] = b.coord_message.encode(marker, json.loads(raw))
+        proof = b.digest(self.old["url"] + "\n" + b.coord_message.decode(peer["body"]))
+        self.new.pop("previous")
+        self.new.pop("failover")
+        self.new.update(resumed_from=FIRST, evidence_sha256=proof)
+        self.event(self.new, 1801, "8i-multi-v1", dict(revision=NEW, task=TASK))
+        retry = dict(decision, tokens=11)
+        self.event(self.new, 1880, "8i-solution-v1", dict(solution=retry))
+        self.claim.clear()
+        self.claim.update(self.new, decision="deferred", consumed=b.digest(json.dumps(retry, sort_keys=True)))
+
+    def test_peer_evidence_resume_counts_both_turns(self):
+        for readable in (False, True):
+            self.setUp()
+            self.peer_resume(readable)
+            row = self.row()
+            self.assertEqual(row["alerts"], [])
+            self.assertEqual(row["status"], "deferred")
+            self.assertEqual(row["tokens"], 17)
+            self.assertEqual(row["attempt_tokens"], 11)
+            self.assertEqual(row["previous_attempt"]["tokens"], 6)
+            self.assertEqual(row["previous_attempt"]["evidence_comment"], 3)
+            self.assertNotIn("Private detail", json.dumps(row))
+
+    def test_unverified_peer_resume_is_rejected(self):
+        for change in (
+            lambda: self.events[2].update(updated_at=b.stamp(START + 202)),
+            lambda: self.events[2]["user"].update(id=1),
+            lambda: self.events[2].update(body="unrelated"),
+            lambda: self.old.update(consumed="9"*64),
+            lambda: self.old.update(fence=self.new["fence"]),
+            lambda: self.old.update(agent="zenith"),
+            lambda: self.new.update(task_sha256="8"*64),
+            lambda: self.records.update({TRANSFER:(self.new, LAST)}),
+            lambda: self.claim.pop("evidence_sha256"),
+            lambda: self.claim.update(failover="solver_timeout"),
+        ):
+            self.setUp()
+            self.peer_resume()
+            change()
+            with self.assertRaises(ValueError):
+                self.row()
+
     def test_readable_receipts_keep_original_digest_and_identity(self):
         expected = b.multi_events(self.get, self.claim)
         for row in self.events:

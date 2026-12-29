@@ -354,6 +354,59 @@ def timed_out_attempt(get, repo, claim, tip):
                 alerts=[], outcome="solver_timeout", tokens=None, tokens_missing=True)
 
 
+def evidence_attempt(get, repo, claim, tip):
+    """Bind a fresh peer reply to the preceding deferred claim and its receipts."""
+    resume = hex_id(claim["resumed_from"])
+    proof = hex_id(claim["evidence_sha256"], 64)
+    issue = number(claim["issue"])
+    require(tip and claim["url"] == f"https://github.com/{repo}/issues/{issue}"
+            and claim.get("round", 1) == 1 and "previous" not in claim)
+    keys = ("issue", "agent", "task_sha256", "approval", "url", "project")
+    seen = set()
+    tree = hex_id(tip["tree"]["sha"])
+    while True:
+        sha = hex_id(tip["sha"])
+        require(sha not in seen and len(tip["parents"]) == 1 and tip["tree"]["sha"] == tree
+                and tip["message"].startswith(PREFIX))
+        seen.add(sha)
+        step = json.loads(tip["message"][len(PREFIX):])
+        require(step.get("multi") is True and all(step[k] == claim[k] for k in keys))
+        if sha == resume:
+            break
+        require(all(step[k] == claim[k] for k in (
+            "revision", "expires", "fence", "resumed_from", "evidence_sha256"))
+            and not {"failover", "previous"}.intersection(step))
+        parent = hex_id(tip["parents"][0]["sha"])
+        if parent == resume:
+            require(step["state"] == "unconfirmed"
+                    and not {"decision", "run", "consumed", "receipt", "handoff"}.intersection(step))
+        tip = get("/git/commits/" + parent)
+        require(tip["sha"] == parent)
+    require(step.get("decision") == "deferred" and step["state"] == "unconfirmed"
+            and hex_id(step["fence"], 32) != claim["fence"] and number(step["expires"]) < claim["expires"])
+    attempt = dict(claim_commit=resume, agent=step["agent"], claimed=step["expires"] - 300,
+                   outcome="deferred", revision=hex_id(step["revision"]), fence=digest(step["fence"]),
+                   alerts=[], events=multi_events(get, step))
+    summarize_multi(attempt)
+    require(not attempt["alerts"] and [e["kind"] for e in attempt["events"]] == ["order", "solution"])
+    decision = attempt["events"][-1]
+    require(not decision["changes"] and decision["digest"] == step["consumed"])
+    for comment in pages(get, f"/issues/{issue}/comments"):
+        if (not identity.worker(comment.get("user"), identity.peer_for(claim["agent"]))
+                or comment["created_at"] != comment["updated_at"]):
+            continue
+        body = coord_message.decode(comment.get("body") or "")
+        if not body.startswith("8i-evidence-reply-v1\n") or digest(claim["url"] + "\n" + body) != proof:
+            continue
+        payload = json.loads(body.split("\n", 1)[1])
+        require(number(payload["issue"]) == issue and payload["fence"] == step["fence"]
+                and isinstance(payload["evidence"], str) and payload["evidence"].strip()
+                and decision["time"] <= epoch(comment["created_at"]) <= claim["expires"] - 300)
+        attempt["evidence_comment"] = number(comment["id"])
+        return attempt
+    raise ValueError("missing verified peer evidence")
+
+
 def report_claim(get, repo, claim, now, tip=None):
     n = number(claim["issue"])
     agent = claim["agent"]
@@ -371,7 +424,10 @@ def report_claim(get, repo, claim, now, tip=None):
     alerts = row["alerts"]
     multi = claim.get("multi") is True
     require("failover" not in claim or multi)
-    require("resumed_from" not in claim or "failover" in claim)
+    if "evidence_sha256" in claim:
+        require(multi and "resumed_from" in claim and "failover" not in claim)
+    else:
+        require("resumed_from" not in claim or "failover" in claim)
     if "previous" in claim:
         require(multi and ("failover" in claim or claim.get("round") == 2))
     if multi:
@@ -393,6 +449,12 @@ def report_claim(get, repo, claim, now, tip=None):
                        first_agent=prior["agent"], first_claimed=prior["claimed"],
                        seconds_to_retry=start - prior["claimed"], tokens_missing=True,
                        total_tokens=None, attempt_tokens=row["tokens"])
+        elif "evidence_sha256" in claim:
+            prior = evidence_attempt(get, repo, claim, tip)
+            row.update(previous_attempt=prior, resumed_from=claim["resumed_from"],
+                       evidence_sha256=claim["evidence_sha256"], attempt_tokens=row["tokens"],
+                       seconds_to_retry=start - prior["claimed"])
+            row["tokens"] += prior["tokens"]
         elif row["round"] == 2:
             prior = previous_attempt(get, claim)
             row["previous_attempt"] = prior
