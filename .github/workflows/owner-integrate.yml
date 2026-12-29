@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: cb844f6c3a925e23fd6e96322ad307d143ab5a87
+          ref: c6a0408e799a707b574eaab5865ec7733e9eddee
           persist-credentials: false
           sparse-checkout: |
             product/github_apps
@@ -49,6 +49,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OWNER_PRODUCT: '1'
+          OWNER_CI_CHECKS: |-
+            validate
+            entry / context
+            Analyze (python)
+            Analyze (actions)
+            CodeQL
         run: python3 -m product.github_apps.owner_integrate
 
   describe-merged:
@@ -72,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: 8iops/agent-gitops
-          ref: cb844f6c3a925e23fd6e96322ad307d143ab5a87
+          ref: c6a0408e799a707b574eaab5865ec7733e9eddee
           path: .owner-control
           persist-credentials: false
           sparse-checkout: |
@@ -83,6 +89,12 @@ jobs:
       - name: Describe completed repairs using the reviewed proposal
         env:
           OWNER_PRODUCT: '1'
+          OWNER_CI_CHECKS: |-
+            validate
+            entry / context
+            Analyze (python)
+            Analyze (actions)
+            CodeQL
           GH_TOKEN: ${{ github.token }}
         run: python3 -IB .github/owner/present.py
 
